@@ -11,9 +11,9 @@
 # relative to folder.
 
 folder: ~/px4_sitl_ws/src/px4_sitl_simulations/vio_humble/data/live/results
-ground_truth: live_YYYYMMDD_HHMMSS_ov_stereo_klt/gt.txt   # the estimator started first, stopped last
-output: ~/px4_sitl_ws/src/px4_sitl_simulations/vio_humble/data/sim/live_plots/live_YYYYMMDD_HHMMSS.png
-title: "Gazebo orchard live, YYYY-MM-DD HH:MM"   # short: one panel is narrow
+ground_truth: live_20261208_114932_ov_stereo_klt/gt.txt   # the estimator started first, stopped last
+output: ~/px4_sitl_ws/src/px4_sitl_simulations/vio_humble/data/sim/live_plots/live_20261208_114932_ov_stereo_klt.png
+title: "Gazebo orchard live, live_20261208_114932_ov_stereo_klt"   # short: one panel is narrow
 align: se3          # anchor: every run starts on the ground truth's first pose, no fit; se3, sim3: fitted; anchor_yaw: position + yaw only
 max_dt: 0.01        # s: a pose is matched with the ground-truth pose nearest in time (GT at 250 Hz)
 panels: [top]       # the ATE is in the legend
@@ -22,6 +22,6 @@ dpi: 150
 show: true          # also open the figure in a window after saving
 
 runs:
-  - {label: "OpenVINS",  trajectory: live_YYYYMMDD_HHMMSS_ov_stereo_klt/openvins.txt,  color: "#E377C2"}  # pink
-  - {label: "SuperVINS", trajectory: live_YYYYMMDD_HHMMSS_stereo/supervins.txt,        color: "#8C564B"}  # brown
-  - {label: "LET-VINS",  trajectory: live_YYYYMMDD_HHMMSS_letvins_stereo/letvins.txt,  color: "#D62728"}  # red
+  - {label: "OpenVINS",  trajectory: live_20261208_114932_ov_stereo_klt/openvins.txt,  color: "#E377C2"}  # pink
+  #- {label: "SuperVINS", trajectory: live_YYYYMMDD_HHMMSS_stereo/supervins.txt,        color: "#8C564B"}  # brown
+  #- {label: "LET-VINS",  trajectory: live_YYYYMMDD_HHMMSS_letvins_stereo/letvins.txt,  color: "#D62728"}  # red
