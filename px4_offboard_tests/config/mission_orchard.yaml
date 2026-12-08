@@ -1,0 +1,33 @@
+# A waypoint mission for nav2.launch.py's waypoint follower: the same route on every flight, so
+# VIO runs can be compared. Read by launch/mission.launch.py. Every key is required.
+#
+# Nav2 flies in 2D, at the height the drone had when it entered Offboard. In the orchard that
+# must be 2.6 m or more (the canopy reaches 2.0 m, and the landing legs hang 0.24 m below
+# base_link): take off to about 3 m. Between the rows there is no room (the canopies leave
+# 0.1-0.7 m), so the route crosses above them.
+
+mission:
+  action: /follow_waypoints          # nav2_waypoint_follower's FollowWaypoints action
+  frame: map                         # px4_tf's map frame, Nav2's global frame (the drone starts at its origin)
+  vehicle_status_topic: /fmu/out/vehicle_status_v1   # PX4 v1.17 adds _v1
+  wait_for_offboard_s: 600           # wait this long for PX4 to be armed and in Offboard, then give up
+  server_timeout_s: 30               # wait this long for the action server (Nav2 active)
+  loops: 0                           # extra times round the list (FollowWaypoints number_of_loops)
+  # Refuse waypoints outside: x min, x max, y min, y max [m]. The orchard's ground is about
+  # x -10..38, y -10..28 and nav2_sitl.yaml's free_map covers -20..20.
+  bounds_m: [-9.0, 19.0, -9.0, 19.0]
+  markers_topic: /mission/waypoints  # the route as markers for RViz (latched)
+  # x, y [m] in `frame`, and optionally a yaw [deg] (ENU: 0 = +x east, 90 = +y north). Without a
+  # yaw a waypoint faces along the next leg (the last one along its own leg), so the drone turns
+  # at each corner and starts the next leg straight.
+  # The rows run along x at y = -6.2, -3.2, -0.2, 2.8, 5.8 ...: this zigzags over them, with
+  # 90 and 180 deg turns. 50 m of legs: about 3 minutes at Nav2's 0.4 m/s with the turns.
+  waypoints:
+    - [8.0, 0.0]
+    - [8.0, 3.0]
+    - [0.0, 3.0]
+    - [0.0, 6.0]
+    - [8.0, 6.0]
+    - [8.0, -3.0]
+    - [0.0, -3.0]
+    - [0.0, 0.0, 0.0]

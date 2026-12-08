@@ -1,0 +1,19 @@
+# Live VIO on a simulated D435i: Gazebo (px4_offboard_tests sitl.launch.py, x500_d435i in the orchard) or CARLA-Air
+# (carla_sitl.launch.py with d435i.enabled: the carla_d435i node). Both publish the D435i topic names the estimators
+# read (/camera/infra1/image_rect_raw, /camera/imu, /tf_static ...) on the host's default domain 0. The live
+# launches (live:=true) use this file by default (live_config): they check that domain_id is the container's and take
+# the camera setup from `cameras` (infra1 + infra2 = stereo, infra1 = mono). Every key is required.
+#   VIO_DOMAIN_ID=0 docker compose run --rm --name vio_humble_sim vio_humble_sim     (on the host, in vio_humble/)
+#   ros2 launch vio_bringup openvins_realsense.launch.py live:=true gt:=/ground_truth/odom     (in the container)
+
+domain_id: 0               # the sim's (ROS_DOMAIN_ID unset on the host = 0) = the container's (VIO_DOMAIN_ID=0)
+localhost_only: false
+
+cameras:                   # the sim's (px4_offboard_tests sitl.yaml d435i.ros, carla_sitl.yaml)
+  - image: /camera/infra1/image_rect_raw
+    camera_info: /camera/infra1/camera_info
+  - image: /camera/infra2/image_rect_raw
+    camera_info: /camera/infra2/camera_info
+
+imu: /camera/imu           # Gazebo 250 Hz, CARLA-Air 333 Hz
+tf_static: /tf_static      # the sim's camera frames

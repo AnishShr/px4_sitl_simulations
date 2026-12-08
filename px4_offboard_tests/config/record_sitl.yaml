@@ -1,0 +1,22 @@
+# A ros2 bag of a SITL flight, for VIO evaluation. Read by launch/record.launch.py. Every key is
+# required.
+#
+# Always recorded, with the names from sitl_config's d435i section: infra1 / infra2 images and
+# camera_info, the camera IMU, the ground truth, /tf_static, and /clock (d435i.ros.clock must be
+# true: the evaluation maps the bag's receive times to simulation time with it).
+#
+# Size: the two 848x480 mono8 streams at 25 Hz are about 20 MB/s, 1.2 GB a minute.
+
+record:
+  sitl_config: sitl.yaml          # a file name in this package's config folder, or a path
+  out_dir: ~/px4_sitl_ws/src/px4_sitl_simulations/vio_humble/data/sim   # the vio_humble container sees it as /root/data/sim
+  name_prefix: orchard            # the bag is <out_dir>/<name_prefix>_<YYYY-mm-dd-HH-MM-SS>
+  storage: mcap
+  extra_topics:
+    - /plan                       # Nav2's global plan (nav_msgs/Path, map frame)
+    - /goal_pose                  # goals from RViz
+    - /mission/waypoints          # mission.launch.py's route (latched markers)
+    - /odom                       # px4_tf: PX4's estimate, 2D
+    - /tf                         # px4_tf: odom -> base_footprint -> base_link
+    - /fmu/out/vehicle_odometry   # PX4's estimate, 3D (sim_bag_to_gt uses this)
+    - /fmu/out/vehicle_status_v1  # arming and flight mode (PX4 v1.17 name)

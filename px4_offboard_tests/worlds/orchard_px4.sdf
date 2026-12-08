@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<sdf version="1.9">
+  <!-- Clearpath's orchard world (clearpath_gz 2.x, worlds/orchard.sdf), made ready for PX4 v1.17:
+       - PX4's systems (its gz_bridge server.config). Gazebo ignores PX4's server.config once a
+         world names its own plugins, and Clearpath's lists only physics, user commands, scene
+         broadcaster, sensors, IMU and NavSat. Without AirPressure and Magnetometer PX4 has no
+         baro or mag and won't arm.
+       - PX4's physics step (4 ms, 250 Hz; Clearpath's is 3 ms), gravity, magnetic field and
+         atmosphere, as in PX4's default.sdf. The d435i camera sync relies on the 4 ms step.
+       Terrain, trees, light and the GPS origin (an olive orchard in Greece) are Clearpath's.
+       The meshes are model://orchard/... and model://accessories/... from
+       /opt/ros/jazzy/share/clearpath_gz/meshes, which sitl.yaml gazebo.resource_paths adds to
+       GZ_SIM_RESOURCE_PATH.
+       Terrain: about x -10..38 m, y -10..28 m, ground within +-0.1 m of z 0 (beyond it there is
+       nothing to land on). 225 olive trees up to 2.0 m tall, in rows about 3 m apart; the
+       nearest trunk is 2.75 m in front (+x) of the spawn point at the origin. -->
+  <world name="orchard_px4">
+    <physics type="ode">
+      <max_step_size>0.004</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+      <real_time_update_rate>250</real_time_update_rate>
+    </physics>
+    <gravity>0 0 -9.8</gravity>
+    <magnetic_field>6e-06 2.3e-05 -4.2e-05</magnetic_field>
+    <atmosphere type="adiabatic"/>
+
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-contact-system" name="gz::sim::systems::Contact"/>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+    <plugin filename="gz-sim-air-pressure-system" name="gz::sim::systems::AirPressure"/>
+    <plugin filename="gz-sim-air-speed-system" name="gz::sim::systems::AirSpeed"/>
+    <plugin filename="gz-sim-apply-link-wrench-system" name="gz::sim::systems::ApplyLinkWrench"/>
+    <plugin filename="gz-sim-navsat-system" name="gz::sim::systems::NavSat"/>
+    <plugin filename="gz-sim-magnetometer-system" name="gz::sim::systems::Magnetometer"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <!-- PX4's own systems, from PX4_GZ_PLUGINS (gz_env.sh): flow for x500_flow, and video
+         streaming for cameras on Gazebo's default topic names (not the d435i's). -->
+    <plugin filename="libOpticalFlowSystem.so" name="custom::OpticalFlowSystem"/>
+    <plugin filename="libGstCameraSystem.so" name="custom::GstCameraSystem"/>
+
+    <scene>
+      <ambient>1 1 1 1</ambient>
+      <background>0.3 0.7 0.9 1</background>
+      <grid>false</grid>
+      <sky>
+        <clouds>
+          <speed>12</speed>
+        </clouds>
+      </sky>
+      <shadows>1</shadows>
+    </scene>
+    <light name="sun" type="directional">
+      <cast_shadows>1</cast_shadows>
+      <pose>0 0 10 0 0 0</pose>
+      <diffuse>1.0 1.0 1.0 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <attenuation>
+        <range>1000</range>
+        <constant>0.9</constant>
+        <linear>0.01</linear>
+        <quadratic>0.001</quadratic>
+      </attenuation>
+      <direction>-0.5 0.5 -1.0</direction>
+    </light>
+
+    <!-- Clearpath's origin: an olive orchard in Greece. PX4 takes its home position from here. -->
+    <spherical_coordinates>
+      <surface_model>EARTH_WGS84</surface_model>
+      <world_frame_orientation>ENU</world_frame_orientation>
+      <latitude_deg>39.512152</latitude_deg>
+      <longitude_deg>22.426669</longitude_deg>
+      <elevation>344</elevation>
+      <heading_deg>0</heading_deg>
+    </spherical_coordinates>
+
+    <model name="orchard">
+      <pose>-10 -10 0 0 0 0</pose>
+      <static>true</static>
+      <link name="orchard">
+        <collision name="orchard_collision">
+          <geometry><mesh><uri>model://orchard/orchard_world.dae</uri></mesh></geometry>
+        </collision>
+        <visual name="orchard_visual">
+          <geometry><mesh><uri>model://orchard/orchard_world.dae</uri></mesh></geometry>
+        </visual>
+      </link>
+    </model>
+
+    <model name="orchard_trees">
+      <pose>-10 -10 0 0 0 0</pose>
+      <static>true</static>
+      <link name="orchard_trees">
+        <collision name="orchard_trees_collision">
+          <geometry><mesh><uri>model://orchard/orchard_trunks.dae</uri></mesh></geometry>
+        </collision>
+        <visual name="orchard_trees_visual">
+          <geometry><mesh><uri>model://orchard/orchard_trunks.dae</uri></mesh></geometry>
+        </visual>
+      </link>
+    </model>
+
+    <model name="orchard_leaves">
+      <pose>-10 -10 0 0 0 0</pose>
+      <static>true</static>
+      <link name="orchard_leaves">
+        <collision name="orchard_leaves_collision">
+          <geometry><mesh><uri>model://orchard/orchard_leaves.dae</uri></mesh></geometry>
+        </collision>
+        <visual name="orchard_leaves_visual">
+          <geometry><mesh><uri>model://orchard/orchard_leaves.dae</uri></mesh></geometry>
+        </visual>
+      </link>
+    </model>
+
+    <model name="base_station">
+      <pose>-8 -8 0 0 0 0</pose>
+      <static>true</static>
+      <link name="base_station">
+        <collision name="base_station_collision">
+          <geometry><mesh><uri>model://accessories/base_station_with_tripod.stl</uri></mesh></geometry>
+        </collision>
+        <visual name="base_station_visual">
+          <geometry><mesh><uri>model://accessories/base_station_with_tripod.dae</uri></mesh></geometry>
+        </visual>
+      </link>
+    </model>
+  </world>
+</sdf>

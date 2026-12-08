@@ -1,0 +1,59 @@
+# Laptop SITL in Microsoft AirSim's LandscapeMountains (mountains, conifer forest, a lake; uneven terrain) instead of
+# Gazebo: PX4 v1.17.0 (airframe 10016 none_iris) flies AirSim's drone over the same uXRCE-DDS agent and ROS 2
+# topics as sitl.launch.py. Read by launch/carla_sitl.launch.py. Every key is required. Not flown with PX4 yet
+# (SimpleFlight flew there on 2026-11-03): check where the drone spawns and how tall the trees and slopes around
+# it are before flying far; heights are above the take-off point, not above the terrain below.
+#
+# The drone is AirSim's "Blacksheep" frame (the settings profile's "Model"), not an x500: AirSim's physics can't be
+# set from settings. 2.0 kg, rotors at 0.22 m (front) / 0.255 m (rear), about 9.2 N each, inertia about half the
+# x500's. AirSim turns PX4's motor command u into 0.2 + 0.8 u, so the hover thrust is 0.42 (measured 0.422,
+# 2026-11-30), not the Gazebo x500's 0.744. Tools with a hover thrust need their _carla config.
+
+paths:
+  px4_root: ~/px4_sitl_ws/src/px4_sitl_simulations/firmware/PX4-Autopilot   # PX4 v1.17.0 (this repo's submodule), the same build as the Gazebo SITL (make px4_sitl)
+  px4_venv: ~/px4_venv             # PX4's Python, first on PATH for PX4 (as in sitl.yaml)
+  agent: ~/px4_sitl_ws/install/microxrcedds_agent/bin/MicroXRCEAgent
+  qgc: ~/Downloads/QGroundControl-x86_64.AppImage
+
+# The simulator: a packaged Microsoft AirSim 1.8.1 world (Unreal 4.27), the same AirSim plugin as CARLA-Air
+world:
+  kind: airsim
+  launcher: ~/airsim_sim/envs/LandscapeMountains/LandscapeMountains/LinuxNoEditor/LandscapeMountains/Binaries/Linux/LandscapeMountains
+                                   # the executable itself (its .sh runs it without exec)
+  res: [1280, 720]                 # window width, height
+  # AirSim's settings: the PX4Multirotor vehicle, its frame ("Model"), lockstep on TCP 4560, and the PX4 parameters
+  # AirSim sends when PX4 connects (the frame's rotor positions, MPC_THR_HOVER, NAV_DLL_ACT ...). The launch writes
+  # it to settings_file with ApiServerPort = api_port (CarlaAir.sh reads only that file). A different file there is
+  # kept as <file>.bak-<time>.
+  settings_profile: px4_blacksheep.json   # a bare file name: this package's config/airsim/; else a path
+  settings_file: ~/Documents/AirSim/settings.json
+  api_host: 127.0.0.1
+  api_port: 41451                  # AirSim's RPC port: the launch waits for it before PX4
+  start_timeout_s: 300             # world load; the first start compiles shaders
+  # PX4 starts this long after AirSim answers, so its estimator starts with the drone at rest wherever it
+  # spawned (in CARLA-Air it fell 28 m first). Where it spawns here is not known yet.
+  settle_s: 15
+  close_timeout_s: 30              # after Ctrl+C, how long the world gets to close before SIGTERM
+  nvidia_offload: true             # render on the RTX 5060: PRIME offload + VK_DRIVER_FILES
+  vulkan_driver: /usr/share/vulkan/icd.d/nvidia_icd.json
+
+px4:
+  autostart: 10016                 # none_iris: simulator_mavlink connects to the simulator on TCP 4560
+  workdir: ~/airsim_sim/state/px4  # parameters and flight logs (log/<date>/), apart from the Gazebo runs
+  agent_port: 8888                 # uXRCE-DDS UDP port, for PX4 and the agent
+  # When it connects, AirSim sends PX4 one mode change built from PX4's heartbeat; just after PX4's start that put
+  # PX4 in Manual, where it won't arm with QGC's centred virtual throttle ("Arming denied: high throttle",
+  # 2026-11-30). start_mode_delay_s after PX4's start-up the launch switches PX4 to start_mode, as Gazebo SITL starts:
+  start_mode: auto:loiter          # Hold. auto:loiter or posctl
+  start_mode_delay_s: 3
+  # Set with px4-param once PX4 has started. The vehicle's own parameters come from the settings profile.
+  params:
+    MIS_TAKEOFF_ALT: 10.0          # PX4's Takeoff mode climbs to this (m above home), then holds (user, 2026-11-30).
+                                   # QGC's Takeoff button sends its own altitude (3 m unless you drag its slider)
+
+qgc:
+  start: true
+
+# The D435i stereo + IMU for VIO: see carla_sitl.yaml (copy its d435i section here to use it)
+d435i:
+  enabled: false

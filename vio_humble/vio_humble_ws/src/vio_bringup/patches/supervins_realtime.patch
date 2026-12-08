@@ -1,0 +1,146 @@
+diff --git a/supervins_estimator/src/estimator/estimator.cpp b/supervins_estimator/src/estimator/estimator.cpp
+--- a/supervins_estimator/src/estimator/estimator.cpp
++++ b/supervins_estimator/src/estimator/estimator.cpp
+@@ -169,6 +169,18 @@
+     // 输入图像计数加1
+     // Input image count plus 1
+     inputImageCnt++;
++    // supervins_uzhfpv patch: with multiple_thread 2 the back end solves while this thread tracks, so it can't touch the
++    // tracker. It leaves its outliers in pendingOutliers, and they are removed here, between two frames, which is also
++    // when multiple_thread 0 removes them
++    if (MULTIPLE_THREAD == 2)
++    {
++        std::lock_guard<std::mutex> lock(mOutliers);
++        if (!pendingOutliers.empty())
++        {
++            featureTracker.removeOutliers(pendingOutliers);
++            pendingOutliers.clear();
++        }
++    }
+     // 准备好特征帧来接收特征追踪器返回的结果
+     // Prepare feature frames to receive results returned by the feature tracker
+     map<int, vector<pair<int, Eigen::Matrix<double, 7, 1>>>> featureFrame;
+@@ -246,7 +258,8 @@
+     // If multi-threading mode is enabled, the process measurements() function is already running in a separate thread, so you only need to push the newly obtained feature tracking results into the feature buf.
+     if (MULTIPLE_THREAD)
+     {
+-        if (inputImageCnt % 2 == 0) 
++        // supervins_uzhfpv patch: multiple_thread 2 gives the back end every frame
++        if (MULTIPLE_THREAD == 2 || inputImageCnt % 2 == 0)
+         // XXX 估计器插入图像数目是偶数时才插入新图像帧，插入的是[时间戳,特征帧]，后面会用到
+         // The XXX estimator inserts new image frames only when the number of inserted images is an even number. What is inserted is [timestamp, feature frame], which will be used later.
+         {
+@@ -700,6 +713,11 @@
+             featureTracker.removeOutliers(removeIndex);
+             predictPtsInNextFrame();
+         }
++        else if (MULTIPLE_THREAD == 2) // supervins_uzhfpv patch: inputImage removes them
++        {
++            std::lock_guard<std::mutex> lock(mOutliers);
++            pendingOutliers.insert(removeIndex.begin(), removeIndex.end());
++        }
+ 
+         ROS_DEBUG("solver costs: %fms", t_solve.toc());
+ 
+diff --git a/supervins_estimator/src/estimator/estimator.h b/supervins_estimator/src/estimator/estimator.h
+--- a/supervins_estimator/src/estimator/estimator.h
++++ b/supervins_estimator/src/estimator/estimator.h
+@@ -97,12 +97,15 @@
+     std::mutex mBuf;
+     std::mutex mPropagate;
+     std::mutex mSuperPointDescriptors;
++    std::mutex mOutliers;
+     queue<pair<double, Eigen::Vector3d>> accBuf;
+     queue<pair<double, Eigen::Vector3d>> gyrBuf;
+     queue<pair<double, map<int, vector<pair<int, Eigen::Matrix<double, 7, 1> > > > > > featureBuf;
+ 
+     // new code
+     queue<pair<double, cv::Mat>> SuperPointDescriptorsBuf;
++    // supervins_uzhfpv patch: multiple_thread 2, the back end's outliers until the tracker's thread takes them (mOutliers)
++    set<int> pendingOutliers;
+ 
+     double prevTime, curTime;
+     bool openExEstimation;
+diff --git a/supervins_estimator/src/estimator/parameters.cpp b/supervins_estimator/src/estimator/parameters.cpp
+--- a/supervins_estimator/src/estimator/parameters.cpp
++++ b/supervins_estimator/src/estimator/parameters.cpp
+@@ -54,6 +54,7 @@
+ 
+ float MATCHER_THRESHOLD;
+ double ransacReprojThreshold;
++int MAX_KEYPOINTS;
+ 
+ template <typename T>
+ T readParam(ros::NodeHandle &n, std::string name)
+@@ -209,6 +210,7 @@
+     fsSettings["matcher_weight_path"] >> matcher_weight_relative_path;
+     MATCHER_THRESHOLD = fsSettings["matche_score_threshold"];
+     ransacReprojThreshold= fsSettings["ransacReprojThreshold"];
++    MAX_KEYPOINTS = fsSettings["max_keypoints"]; // 0 when the config doesn't have it
+ 
+     fsSettings.release();
+ }
+diff --git a/supervins_estimator/src/estimator/parameters.h b/supervins_estimator/src/estimator/parameters.h
+--- a/supervins_estimator/src/estimator/parameters.h
++++ b/supervins_estimator/src/estimator/parameters.h
+@@ -98,6 +98,7 @@
+ extern string matcher_weight_relative_path; //path to load deep-learning feature matcher weight
+ extern  double ransacReprojThreshold;
+ extern float MATCHER_THRESHOLD;
++extern int MAX_KEYPOINTS; // supervins_uzhfpv patch: the strongest keypoints per frame that LightGlue gets; 0: all
+ 
+ enum ExtractorType //deep-learning based feautre extractor type
+ {
+diff --git a/supervins_estimator/src/featureTracker/extractor_matcher_dpl.cpp b/supervins_estimator/src/featureTracker/extractor_matcher_dpl.cpp
+--- a/supervins_estimator/src/featureTracker/extractor_matcher_dpl.cpp
++++ b/supervins_estimator/src/featureTracker/extractor_matcher_dpl.cpp
+@@ -1,4 +1,6 @@
+ #include "extractor_matcher_dpl.h"
++#include <algorithm>
++#include <numeric>
+ 
+ Extractor_DPL::Extractor_DPL(unsigned int _num_threads) : num_threads(_num_threads)
+ {
+@@ -144,6 +146,31 @@
+     std::vector<int64_t> descriptors_Shape = tensor[2].GetTensorTypeAndShapeInfo().GetShape();
+     float *desc = (float *)tensor[2].GetTensorMutableData<void>();
+     std::vector<cv::Point2f> kpts_f;
++
++    // supervins_uzhfpv patch: max_keypoints keeps the strongest keypoints, in the extractor's order, because LightGlue's
++    // time follows their number
++    const int n = kpts_Shape[1];
++    if (MAX_KEYPOINTS > 0 && n > MAX_KEYPOINTS && score_Shape.back() == n)
++    {
++        const int size = descriptors_Shape[2];
++        std::vector<int> kept(n);
++        std::iota(kept.begin(), kept.end(), 0);
++        std::nth_element(kept.begin(), kept.begin() + MAX_KEYPOINTS, kept.end(),
++                         [scores](int a, int b) { return scores[a] > scores[b]; });
++        kept.resize(MAX_KEYPOINTS);
++        std::sort(kept.begin(), kept.end());
++
++        capped_descriptors.resize(MAX_KEYPOINTS * size);
++        for (int i = 0; i < MAX_KEYPOINTS; i++)
++        {
++            kpts_f.emplace_back(cv::Point2f(kpts[2 * kept[i]], kpts[2 * kept[i] + 1]));
++            std::copy(desc + kept[i] * size, desc + (kept[i] + 1) * size, capped_descriptors.begin() + i * size);
++        }
++        extractor_result.first = kpts_f;
++        extractor_result.second = capped_descriptors.data();
++        return extractor_result;
++    }
++
+     for (int i = 0; i < kpts_Shape[1] * 2; i += 2)
+     {
+         kpts_f.emplace_back(cv::Point2f(kpts[i], kpts[i + 1]));
+diff --git a/supervins_estimator/src/featureTracker/extractor_matcher_dpl.h b/supervins_estimator/src/featureTracker/extractor_matcher_dpl.h
+--- a/supervins_estimator/src/featureTracker/extractor_matcher_dpl.h
++++ b/supervins_estimator/src/featureTracker/extractor_matcher_dpl.h
+@@ -28,6 +28,7 @@
+ 
+     float scale = 1.0f;
+     std::vector<std::vector<Ort::Value>> outputtensors;
++    std::vector<float> capped_descriptors; // supervins_uzhfpv patch: post_process's descriptors with max_keypoints
+     // std::pair<std::vector<cv::Point2f>, std::vector<cv::Point2f>> keypoints_result;
+     // std::pair<std::vector<cv::Point2f>, std::vector<cv::Point2f>> descriptors_result;
+ 

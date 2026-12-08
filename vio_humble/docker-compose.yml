@@ -1,0 +1,39 @@
+# vio_humble_sim: the VIO estimators (OpenVINS, SuperVINS, LET-VINS) on ROS 2 Humble, for the PX4 simulations of
+# this repository (see Dockerfile). From this folder (README.md, "VIO container"):
+#   build the image:     docker compose build
+#   start a container:   VIO_DOMAIN_ID=0 docker compose run --rm --name vio_humble_sim vio_humble_sim
+#   more shells in it:   docker exec -it vio_humble_sim bash
+services:
+  vio_humble_sim:
+    build: .
+    image: vio_humble_sim
+    # Host networking + shared IPC, so Fast DDS works between this container's nodes and the simulation on the host
+    # (the host's terminals need FASTDDS_BUILTIN_TRANSPORTS=UDPv4: this container runs as root, so no shared memory
+    # between them). ROS domain: VIO_DOMAIN_ID, 0 by default, the simulation's. For bag replays fully apart from
+    # everything else (a domain of their own, localhost only):
+    #   VIO_DOMAIN_ID=20 VIO_LOCALHOST_ONLY=1 docker compose run --rm --name vio_humble_sim vio_humble_sim
+    network_mode: host
+    ipc: host
+    environment:
+      - ROS_DOMAIN_ID=${VIO_DOMAIN_ID:-0}
+      - ROS_LOCALHOST_ONLY=${VIO_LOCALHOST_ONLY:-0}
+      - DISPLAY=${DISPLAY}           # rviz2, rqt_image_view, live plot windows
+      - QT_X11_NO_MITSHM=1
+      # CUDA JIT cache in the mounted workspace: ONNX Runtime 1.22 ships no Blackwell (sm_120) kernels, so the driver
+      # compiles them from PTX on the first inference (SuperPoint: ~40 s). Kept across containers this way.
+      - CUDA_CACHE_PATH=/root/vio_humble_ws/cuda_cache
+      - CUDA_CACHE_MAXSIZE=4294967296
+    volumes:
+      - ./vio_humble_ws:/root/vio_humble_ws        # src/ (vio_bringup + the patched estimators), build/, install/
+      # results, recordings and plots (not in git); the host sees it as vio_humble/data
+      - ./data:/root/data
+      - /tmp/.X11-unix:/tmp/.X11-unix:rw
+    deploy:                          # GPU for SuperPoint + LightGlue (ONNX Runtime CUDA)
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    stdin_open: true
+    tty: true

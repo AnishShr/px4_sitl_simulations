@@ -1,0 +1,36 @@
+%YAML:1.0
+
+# SuperVINS settings for the RealSense D435i bags (ROS 2): only what launch/supervins_realsense.launch.py has no arg for.
+# That launch runs scripts/realsense_to_vins.py, which adds the cameras, topics, image size and body_T_cam0/1 from the
+# bag and the tunable values from the launch args (their defaults are there, not here), and writes the config SuperVINS
+# reads (<results_prefix>_vins.yaml, next to the results).
+
+#common parameters
+imu: 1
+
+#feature traker paprameters
+max_cnt: 150            # KLT tracker only: SuperPoint + LightGlue ignores it, the launch's max_features is the cap there
+
+#matcher parameters
+ransacReprojThreshold: 3.0
+
+F_threshold: 1          # ransac threshold (pixel)
+show_track: 1           # publish tracking image as topic
+flow_back: 1            # perform forward and backward optical flow to improve feature tracking accuracy
+
+#imu parameters
+g_norm: 9.81            # gravity magnitude
+
+# Paths below are relative to the reading package's CMAKE_SOURCE_DIR, i.e. its own folder under colcon, as
+# under catkin build: SuperVINS/supervins_estimator.
+
+#loop closure parameters (supervins_loop_fusion is not run: SuperVINS ships no SuperPoint vocabulary)
+load_previous_pose_graph: 0
+pose_graph_save_path: "../supervins_loop_fusion/pose_graph_output"
+save_image: 0
+
+#deep learning feature points weights (the matcher comes from the launch arg lightglue_model)
+extractor_weight_path: "../supervins_estimator/weights_dpl/superpoint.onnx"
+
+# Bag of Words path (loop fusion only; the file has to be trained, see SuperVINS issue #30)
+voc_relative_path: "../supervins_loop_fusion/src/ThirdParty/Voc/superpoint1.yml.gz"

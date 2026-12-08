@@ -1,0 +1,140 @@
+# Settings for rate_teleop in CARLA-Air on the laptop: PX4 v1.17.0 (airframe 10016 none_iris, carla_sitl.launch.py)
+# flying AirSim's "Blacksheep" frame in Town10HD + ROS 2 Jazzy, px4_msgs release/1.17. Every key is required.
+# rate_teleop_sitl.yaml (Gazebo x500, orchard) with the Blacksheep's hover thrust, a 25 m hover and faster flying
+# (user, 2026-11-30): the drone starts on the beach (flat sand, a low promenade railing about 13 m ahead, palms and
+# low buildings beyond, towers further away). Takes off to 25 m at 1.5 m/s; teleop keeps it between 20 and 40 m,
+# at up to 3 m/s horizontally, 1 m/s vertically and 20 deg/s yaw (5..40 m since 2026-11-30). No horizontal fence (user, 2026-11-30): keeping
+# clear of buildings and towers is up to the pilot. The 20 m floor is a guess from the start view.
+# The handback lands on the spot: end the session over the beach, not over the road or a roof.
+
+# PX4 v1.17 adds _v<N> to topics whose message has MESSAGE_VERSION > 0 (VehicleLocalPosition, VehicleStatus).
+px4_topics:
+  offboard_control_mode: /fmu/in/offboard_control_mode
+  trajectory_setpoint: /fmu/in/trajectory_setpoint        # take-off, settle, handback (PX4 position control)
+  vehicle_rates_setpoint: /fmu/in/vehicle_rates_setpoint  # rate control: FRD body rates + normalized thrust
+  vehicle_command: /fmu/in/vehicle_command
+  vehicle_local_position: /fmu/out/vehicle_local_position_v1
+  vehicle_attitude: /fmu/out/vehicle_attitude
+  vehicle_status: /fmu/out/vehicle_status_v1
+  vehicle_control_mode: /fmu/out/vehicle_control_mode
+
+target_system: 1            # PX4 MAV_SYS_ID (instance 0 in SITL)
+
+# ---- supervisor (rate_supervisor.py): the flight around the rate control
+rate_hz: 100                # control loop, heartbeat and setpoint rate (all phases)
+takeoff_altitude_m: 10.0    # PX4 climbs this far above the start position: the hover point
+climb_speed_mps: 1.5        # how fast the altitude setpoint rises (25 m in 17 s)
+altitude_tolerance_m: 0.15  # "altitude reached" when within this of the target
+position_hold_s: 3.0        # PX4 position hold at altitude before the handover
+handback_s: 3.0             # PX4 position hold after rate control (once in place), before Land
+# Handback (session end or abort): PX4 position control from where the drone is.
+#   false: hold that spot handback_s, then land on it (as PX4's Land). The beach is flat sand.
+#   true:  first to the hover altitude, then back above the take-off point, both at return_speed_mps; land there
+return_to_takeoff: false
+return_speed_mps: 0.5       # (return_to_takeoff: true)
+return_tolerance_m: 0.3     # "in place" when this close horizontally, and within altitude_tolerance_m (true only)
+stream_before_arm_s: 1.0    # setpoints streamed before requesting Offboard and arm
+status_period_s: 2.0        # [rate] status line period
+
+# Every controller's output is clamped to these before it is sent
+output_limits:
+  thrust_min: 0.12
+  thrust_max: 0.90
+  rate_max_dps: {roll_pitch: 120.0, yaw: 60.0}
+
+# During rate control, any of these hands back to PX4 (then Land, exit code 1). The distance checks
+# apply only while that axis holds a position (keys released): flying by velocity has no position reference.
+abort:
+  # Tilt, held-position and stale-input aborts are off (user, 2026-11-30): values no flight reaches
+  tilt_deg: 180.0           # off (was 30): a tilt is never more than 180 deg
+  position_error_m: 10000.0 # off (was 0.8): horizontal distance from the held position
+  altitude_error_m: 10000.0 # off (was 0.5): vertical distance from the held altitude
+  min_height_m: 3.0         # height above the take-off point: under the soft floor (was 15; user 2026-11-30)
+  max_height_m: 45.0
+  fence_radius_m: 10010.0   # horizontal distance from the take-off point: no fence in practice (user, 2026-11-30;
+                            # was 45). Keeping clear of buildings is up to the pilot
+
+timeouts_s:
+  arm_and_offboard: 3.0
+  takeoff: 40.0             # 25 m at 1.5 m/s plus margin
+  rate_mode_switch: 1.0     # PX4 applies body_rate at its next 2 Hz control-mode publish (0-0.5 s); at least 0.6
+  rate_inputs: 10000.0      # off (was 0.1): the controller keeps flying on the latest attitude / position however old
+  land_accepted: 3.0
+  disarm_after_land: 70.0   # PX4's Land from 40 m: fast above 10 m, 0.7 m/s for the last few metres
+  telemetry: 1.5
+
+# ---- reference source (rate_teleop.py TwistSource)
+cmd_vel:
+  topic: /cmd_vel           # body frame FLU: linear x fwd, y left, z up (m/s); angular z CCW (rad/s)
+  stamped: false            # false: geometry_msgs/Twist (teleop_twist_keyboard default); true: TwistStamped
+  timeout_s: 0.8            # no command for this long = brake and hold. teleop_twist_keyboard only publishes
+                            # on key presses: longer than the keyboard's auto-repeat delay (about 0.5-0.66 s)
+  deadband: 0.01            # components at or below this count as zero
+
+limits:                     # caps on cmd_vel (the controller's velocity_max caps the speed too). The keyboard picks
+                            # the speed below them: twist_keys keyboard.speed_* and * / (teleop_twist_keyboard: -p speed / turn)
+  max_speed_xy_mps: 3.0
+  max_speed_z_mps: 1.0
+  max_yaw_rate_radps: 0.35  # about 20 deg/s
+  max_yaw_accel_radps2: 0.7   # how fast the yaw rate may change: turns start and stop smoothly (about 0.5 s to full rate)
+  max_accel_xy_mps2: 2.0    # how fast the velocity reference may change (tilt about 12 deg)
+  max_accel_z_mps2: 1.0
+
+hold:                       # after a command stops: brake, then hold the position / altitude
+  below_speed_xy_mps: 0.1   # hold once the drone is slower than this horizontally
+  below_speed_z_mps: 0.1    # ... and vertically
+  below_yaw_rate_dps: 2.0   # hold the heading once the drone turns slower than this (measured from its heading)
+  brake_timeout_s: 4.0      # hold anyway this long after the command stopped
+
+soft_limits:                # motion toward the edge slows to a stop there (inside the abort limits, so a held key
+                            # doesn't abort)
+  radius_m: 10000.0         # from the take-off point: no fence in practice (was 40; must stay below the abort fence)
+  min_height_m: 5.0         # lowest teleop goes, above the take-off point (was 20; user 2026-11-30). On a slope
+                            # or under trees the ground or branches can be closer than this: watch the window
+  max_height_m: 40.0
+
+session:
+  max_s: 1800               # rate control ends after this (30 min), then handback and Land
+  land_topic: /rate_teleop/land   # std_msgs/Empty: ros2 topic pub --once /rate_teleop/land std_msgs/msg/Empty
+
+# ---- numpad keyboard (twist_keys.py, its own terminal, NumLock on): publishes cmd_vel above
+keyboard:
+  publish_hz: 20            # commands per second, also between key presses (0 when no key is active)
+  status_hz: 10             # status line refresh: what is sent, and attitude / height / speed from PX4 (display only)
+  # When a held key stops: x11 = while it is held down (X11 key state; several keys at once, stops at once when let
+  # go); timing = a press moves hold_s, the keyboard's auto-repeat keeps it going (ssh; one key at a time)
+  release: x11
+  tap_s: 0.15               # (x11) a quick tap moves at least this long
+  hold_s: 0.7               # (timing) a press moves that axis this long
+  speed_xy_mps: 1.5         # start speeds (limits: 3 / 1 m/s, 20 deg/s); * and / scale all three by speed_step, capped by limits
+  speed_z_mps: 0.5
+  yaw_rate_dps: 15
+  speed_step: 1.2
+  # One key per action: a character, or up / down / left / right / space / enter. The numpad's keys with NumLock on.
+  layout:
+    forward: '8'
+    back: '2'
+    left: '4'               # slide left
+    right: '6'              # slide right
+    up: '+'
+    down: '-'
+    yaw_left: '7'           # turn left (counter-clockwise from above)
+    yaw_right: '9'
+    stop: '5'               # all axes 0 now: the drone brakes and holds
+    faster: '*'
+    slower: '/'
+    land: x                 # end the session (session.land_topic): PX4 holds the spot, then lands on it
+
+# ---- controller (rate_control.py): the same as rate_hover_test_carla.yaml
+controller:
+  type: px4_cascade
+  params:
+    hover_thrust: 0.42      # AirSim Blacksheep: rate hover mean thrust 0.422 and hover_thrust_estimate 0.422 (2026-11-30)
+    tilt_max_deg: 20.0
+    position_p: {xy: 0.95, z: 1.0}          # MPC_XY_P, MPC_Z_P
+    velocity_max: {xy: 3.0, z: 1.0}         # m/s (as limits above)
+    velocity_p: {xy: 1.8, z: 4.0}           # MPC_XY_VEL_P_ACC, MPC_Z_VEL_P_ACC
+    velocity_i: {xy: 0.4, z: 2.0}           # MPC_XY_VEL_I_ACC, MPC_Z_VEL_I_ACC
+    velocity_d: {xy: 0.2, z: 0.0}           # MPC_XY_VEL_D_ACC, MPC_Z_VEL_D_ACC
+    velocity_i_max: {xy: 2.0, z: 3.0}       # m/s^2
+    attitude_p: {roll_pitch: 4.0, yaw: 2.8} # MC_ROLL_P / MC_PITCH_P, MC_YAW_P

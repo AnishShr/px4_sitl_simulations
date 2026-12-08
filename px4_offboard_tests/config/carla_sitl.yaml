@@ -1,0 +1,120 @@
+# Laptop SITL in CARLA-Air (Town10HD) instead of Gazebo: PX4 v1.17.0 (airframe 10016 none_iris) flies AirSim's drone in a
+# CARLA town, over the same uXRCE-DDS agent and ROS 2 topics as sitl.launch.py. Read by launch/carla_sitl.launch.py.
+# Every key is required.
+#
+# The drone is AirSim's "Blacksheep" frame (the settings profile's "Model"), not an x500: AirSim's physics can't be
+# set from settings. 2.0 kg, rotors at 0.22 m (front) / 0.255 m (rear), about 9.2 N each, inertia about half the
+# x500's. AirSim turns PX4's motor command u into 0.2 + 0.8 u, so the hover thrust is 0.42 (measured 0.422,
+# 2026-11-30), not the Gazebo x500's 0.744. Tools with a hover thrust need their _carla config.
+
+paths:
+  px4_root: ~/px4_sitl_ws/src/px4_sitl_simulations/firmware/PX4-Autopilot   # PX4 v1.17.0 (this repo's submodule), the same build as the Gazebo SITL (make px4_sitl)
+  px4_venv: ~/px4_venv             # PX4's Python, first on PATH for PX4 (as in sitl.yaml)
+  agent: ~/px4_sitl_ws/install/microxrcedds_agent/bin/MicroXRCEAgent
+  qgc: ~/Downloads/QGroundControl-x86_64.AppImage
+
+# The simulator. kind carla_air: CARLA-Air (launcher CarlaAir.sh, with map and quality). kind airsim: a packaged
+# Microsoft AirSim 1.8.1 world (launcher its Binaries/Linux/<Name> executable; see carla_sitl_mountains.yaml)
+world:
+  kind: carla_air
+  launcher: ~/airsim_sim/envs/CarlaAir-v0.1.7/CarlaAir-v0.1.7/CarlaAir.sh   # CARLA-Air 0.1.7
+  map: Town10HD                    # Town01-05, Town10HD (and _Opt variants). In Town10HD the drone starts on the
+                                   # beach: flat sand, a low promenade railing about 13 m ahead, palms beyond
+  quality: Epic                    # Low, Medium, High or Epic. Epic ran at real-time factor 1.00 (2026-11-30);
+                                   # lower it if AirSim's clock falls behind (PX4 is in lockstep with it)
+  res: [1280, 720]                 # window width, height
+  # AirSim's settings: the PX4Multirotor vehicle, its frame ("Model"), lockstep on TCP 4560, and the PX4 parameters
+  # AirSim sends when PX4 connects (the frame's rotor positions, MPC_THR_HOVER, NAV_DLL_ACT ...). The launch writes
+  # it to settings_file with ApiServerPort = api_port (CarlaAir.sh reads only that file). A different file there is
+  # kept as <file>.bak-<time>.
+  settings_profile: px4_blacksheep.json   # a bare file name: this package's config/airsim/; else a path
+  settings_file: ~/Documents/AirSim/settings.json
+  api_host: 127.0.0.1
+  api_port: 41451                  # AirSim's RPC port: the launch waits for it before PX4
+  start_timeout_s: 300             # world load; the first start compiles shaders
+  # The drone appears about 28 m above the ground and falls. PX4 starts this long after AirSim answers, so its
+  # estimator starts with the drone on the ground (started first, PX4 set its origin mid-fall, 2026-11-30)
+  settle_s: 15
+  close_timeout_s: 30              # after Ctrl+C, how long the world gets to close before SIGTERM
+  nvidia_offload: true             # render on the RTX 5060: PRIME offload + VK_DRIVER_FILES
+  vulkan_driver: /usr/share/vulkan/icd.d/nvidia_icd.json
+
+px4:
+  autostart: 10016                 # none_iris: simulator_mavlink connects to the simulator on TCP 4560
+  workdir: ~/airsim_sim/state/px4  # parameters and flight logs (log/<date>/), apart from the Gazebo runs
+  agent_port: 8888                 # uXRCE-DDS UDP port, for PX4 and the agent
+  # When it connects, AirSim sends PX4 one mode change built from PX4's heartbeat; just after PX4's start that put
+  # PX4 in Manual, where it won't arm with QGC's centred virtual throttle ("Arming denied: high throttle",
+  # 2026-11-30). start_mode_delay_s after PX4's start-up the launch switches PX4 to start_mode, as Gazebo SITL starts:
+  start_mode: auto:loiter          # Hold. auto:loiter or posctl
+  start_mode_delay_s: 3
+  # Set with px4-param once PX4 has started. The vehicle's own parameters come from the settings profile.
+  params:
+    MIS_TAKEOFF_ALT: 25.0          # PX4's Takeoff mode climbs to this (m above home), then holds (user, 2026-11-30).
+                                   # QGC's Takeoff button sends its own altitude (3 m unless you drag its slider)
+
+qgc:
+  start: true
+
+# A D435i-style stereo camera + IMU for live VIO (px4_offboard_tests/carla_d435i.py, two processes the launch starts
+# with PX4). The launch adds the two cameras to the vehicle in AirSim's settings; the nodes publish under the Gazebo
+# D435i's names (sitl.yaml d435i.ros), so vio_humble's launches read it as a RealSense, live (live_sim.yaml) or
+# from a bag. Every stamp is AirSim's clock (epoch ns, lockstep with PX4). Check the streams with
+#   ros2 run px4_offboard_tests stereo_imu_check --config carla_sitl.yaml
+d435i:
+  enabled: true
+  airsim_python: ~/airsim_ros_venv/lib/python3.12/site-packages   # the airsim 1.8.1 client + msgpackrpc
+  connect_timeout_s: 60            # the nodes start with PX4, after AirSim's port answers
+  rpc_timeout_s: 10                # a call with no reply this long ends the node
+  cameras:
+    airsim_names: [infra1, infra2] # added to the profile's vehicle (it must not have cameras of these names)
+    width: 848
+    height: 480
+    # CarlaAir 0.1.7 ignores FOV_Degrees: with 87 (the D435i IR's) it reported 89.904 deg (2026-12-07 run). camera_info
+    # uses the FOV AirSim reports (fx 424.7 at 848 px); this value only sets the settings and the mount check's warning
+    hfov_deg: 90.0
+    baseline_m: 0.050              # infra2 is this far to the right of infra1
+    # camera_link (= infra1's optical centre) in base_link (FLU; base_link = AirSim's body origin = the IMU):
+    # x y z in m, roll pitch yaw in rad, pitch > 0 = down. 0.40 m ahead and 0.10 m under the body centre, as on
+    # the earlier CarlaAir D435i bags (clear of the props), 30 deg down as the Gazebo D435i: from 5-10 m up a level
+    # camera sees only far scenery, and 5 cm stereo triangulates little beyond a few metres
+    mount_xyz_m: [0.40, 0.025, -0.10]
+    mount_rpy_rad: [0.0, 0.5236, 0.0]
+    rate_hz: 20                    # most stereo pairs asked for per second (AirSim renders what it can below this)
+    motion_blur: 0.0               # AirSim's MotionBlurAmount
+    # Image stamps: the render time, found by matching the camera's orientation in the image reply to the body
+    # orientation at the IMU samples (see carla_d435i.py). Off: AirSim's read-back time, which is later by a
+    # varying render latency
+    restamp:
+      enabled: true
+      lag_min_s: -0.005            # accepted read-back minus render time
+      lag_max_s: 0.150
+      match_tol_rad: 5.0e-6        # largest orientation residual of a match (2026-12-07 run: matches 2-6e-7)
+      min_rate_rad_s: 0.002        # slower turning than this (at rest) is ill-posed: the median lag is used. 0.02
+                                   # left most hover frames on the median lag (2026-12-07 run)
+      default_lag_s: 0.0           # the lag before the first match
+      median_of: 50                # matches in the running median lag
+      history_s: 2.0               # body orientations kept
+      snap_s: 0.0002               # a match this close to an IMU sample takes the sample's exact time
+  imu:
+    airsim_name: ""                # "" = the vehicle's first IMU, the one PX4 flies on (AirSim's default noise)
+    poll_interval_s: 0.0002        # between calls while waiting for the next sample
+    after_sample_s: 0.0015         # pause after a new sample (AirSim's step is 3 ms)
+  ground_truth:
+    every_n_imu: 3                 # true pose of base_link every 3rd IMU sample (111 Hz); 0 = none
+    world_frame: carla_world       # AirSim's NED turned z-up (x north, y west, z up), origin at the start
+  frames:                          # TF on /tf_static from the cameras part, realsense-ros names
+    parent: base_link
+    prefix: camera                 # camera_link, camera_infra1_optical_frame, ...
+    imu: imu_link                  # the IMU messages' frame: base_link's origin and axes
+  ros:
+    infra1_image: /camera/infra1/image_rect_raw
+    infra1_info: /camera/infra1/camera_info
+    infra2_image: /camera/infra2/image_rect_raw
+    infra2_info: /camera/infra2/camera_info        # P has Tx = -fx * baseline
+    imu: /camera/imu
+    ground_truth: /ground_truth/odom               # nav_msgs/Odometry of base_link in carla_world
+    body_orientation: /carla_d435i/body_orientation   # internal: AirSim's body orientation per IMU sample
+  check:                           # status lines of the nodes, and stereo_imu_check
+    report_s: 5.0
+    settle_s: 0.5

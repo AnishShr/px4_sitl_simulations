@@ -1,0 +1,33 @@
+# Settings for the teleop node in SITL on the laptop (PX4 v1.17.0, px4_msgs release/1.17).
+# Every key is required. PX4 v1.17 adds _v1 to two topics.
+
+px4_topics:
+  offboard_control_mode: /fmu/in/offboard_control_mode
+  trajectory_setpoint: /fmu/in/trajectory_setpoint
+  vehicle_local_position: /fmu/out/vehicle_local_position_v1
+  vehicle_status: /fmu/out/vehicle_status_v1
+
+cmd_vel:
+  topic: /cmd_vel           # body frame FLU: linear x fwd, y left, z up (m/s); angular z CCW (rad/s)
+  stamped: false            # false: geometry_msgs/Twist (teleop_twist_keyboard default); true: TwistStamped
+  timeout_s: 0.8            # no command for this long = brake and hold. teleop_twist_keyboard only
+                            # publishes on key presses, so this must be longer than the keyboard's
+                            # auto-repeat delay (about 0.5-0.66 s) for a held key to keep flying
+  deadband: 0.01            # components at or below this count as zero
+
+rate_hz: 20                 # heartbeat and setpoint rate
+
+limits:
+  max_speed_xy_mps: 0.5     # horizontal speed; larger commands are scaled down
+  max_speed_z_mps: 0.3      # climb / descent speed
+  max_yaw_rate_radps: 0.6   # about 35 deg/s
+  max_accel_xy_mps2: 1.0    # how fast the horizontal velocity setpoint may change
+  max_accel_z_mps2: 0.5
+
+hold:                       # after a command stops: brake, then hold the position / altitude
+  below_speed_xy_mps: 0.1   # hold once the drone is slower than this horizontally
+  below_speed_z_mps: 0.1    # ... and vertically
+  brake_timeout_s: 3.0      # hold anyway this long after the command stopped
+
+timeouts_s:
+  telemetry: 1.5            # vehicle_status / local position older than this = lost: stop sending

@@ -1,0 +1,99 @@
+diff --git a/supervins_estimator/src/estimator/parameters.h b/supervins_estimator/src/estimator/parameters.h
+--- a/supervins_estimator/src/estimator/parameters.h
++++ b/supervins_estimator/src/estimator/parameters.h
+@@ -100,6 +100,11 @@
+ extern float MATCHER_THRESHOLD;
+ extern int MAX_KEYPOINTS; // supervins_uzhfpv patch: the strongest keypoints per frame that LightGlue gets; 0: all
+ extern string TIMING_PATH; // supervins_uzhfpv patch: per-frame front-end timing file (timing_path); empty: none
++// supervins_uzhfpv patch (supervins_stereo_klt.patch): 1: the left features found in the right image by KLT optical
++// flow instead of SuperPoint + LightGlue on the right image (stereo_klt); for a rectified pair, flow results more than
++// STEREO_KLT_MAX_DY px off the left feature's row, or right of it, are dropped (stereo_klt_max_dy; 0: no such check)
++extern int STEREO_KLT;
++extern double STEREO_KLT_MAX_DY;
+ 
+ enum ExtractorType //deep-learning based feautre extractor type
+ {
+diff --git a/supervins_estimator/src/estimator/parameters.cpp b/supervins_estimator/src/estimator/parameters.cpp
+--- a/supervins_estimator/src/estimator/parameters.cpp
++++ b/supervins_estimator/src/estimator/parameters.cpp
+@@ -56,6 +56,8 @@
+ double ransacReprojThreshold;
+ int MAX_KEYPOINTS;
+ string TIMING_PATH;
++int STEREO_KLT;
++double STEREO_KLT_MAX_DY;
+ 
+ template <typename T>
+ T readParam(ros::NodeHandle &n, std::string name)
+@@ -215,6 +217,11 @@
+     TIMING_PATH.clear();
+     if (!fsSettings["timing_path"].empty())
+         fsSettings["timing_path"] >> TIMING_PATH; // supervins_uzhfpv patch: empty or missing: no timing file
++    STEREO_KLT = fsSettings["stereo_klt"];               // supervins_uzhfpv patch: 0 when the config doesn't have it
++    STEREO_KLT_MAX_DY = fsSettings["stereo_klt_max_dy"]; // 0 when the config doesn't have it
++    if (STEREO_KLT)
++        ROS_INFO("stereo: left features found in the right image by KLT optical flow (flow_back %d, row check %s)",
++                 FLOW_BACK, STEREO_KLT_MAX_DY > 0 ? (std::to_string(STEREO_KLT_MAX_DY) + " px").c_str() : "off");
+ 
+     fsSettings.release();
+ }
+diff --git a/supervins_estimator/src/featureTracker/feature_tracker_dpl.cpp b/supervins_estimator/src/featureTracker/feature_tracker_dpl.cpp
+--- a/supervins_estimator/src/featureTracker/feature_tracker_dpl.cpp
++++ b/supervins_estimator/src/featureTracker/feature_tracker_dpl.cpp
+@@ -87,6 +87,8 @@
+                "# extract_*, match_*: the whole step (pre- and post-processing, LightGlue + RANSAC); tracker: the whole\n"
+                "# trackImage. kpts_*: SuperPoint's keypoints after max_keypoints; lg_*_n0/n1: what LightGlue got (padded\n"
+                "# to at least 256); *_matches: kept after RANSAC. temporal: previous left -> left; stereo: left -> right.\n"
++               "# With stereo_klt (supervins_stereo_klt.patch) the right image gets no network: sp_right, lg_stereo,\n"
++               "# extract_right and kpts_right are 0, match_stereo is the KLT flow and stereo_matches what it kept.\n"
+                "# t sp_left sp_right lg_temporal lg_stereo extract_left match_temporal extract_right match_stereo tracker"
+                " kpts_left kpts_right lg_temporal_n0 lg_temporal_n1 lg_stereo_n0 lg_stereo_n1 temporal_matches"
+                " stereo_matches\n";
+@@ -887,7 +889,46 @@
+ 
+         vector<cv::Point2f> temp_cur_right_pts;
+ 
+-        if (!cur_pts.empty())
++        if (!cur_pts.empty() && STEREO_KLT)
++        {
++            // supervins_uzhfpv patch (supervins_stereo_klt.patch): the left features found in the right image by KLT
++            // optical flow, as VINS-Fusion's own tracker does (feature_tracker.cpp), in place of SuperPoint on the right
++            // image + LightGlue. Only these right-image positions are used downstream, never the right keypoints or
++            // descriptors, so the right image needs no network at all.
++            TicToc t_klt;
++            vector<cv::Point2f> reverseLeftPts;
++            vector<uchar> status, statusRightLeft;
++            vector<float> err;
++            cv::calcOpticalFlowPyrLK(cur_img, rightImg, cur_pts, cur_right_pts, status, err, cv::Size(21, 21), 3);
++            if (FLOW_BACK) // the right point tracked back must land within 0.5 px of the left one
++            {
++                cv::calcOpticalFlowPyrLK(rightImg, cur_img, cur_right_pts, reverseLeftPts, statusRightLeft, err,
++                                         cv::Size(21, 21), 3);
++                for (size_t i = 0; i < status.size(); i++)
++                    status[i] = status[i] && statusRightLeft[i] && inBorder(cur_right_pts[i]) &&
++                                distance(cur_pts[i], reverseLeftPts[i]) <= 0.5;
++            }
++            else
++            {
++                for (size_t i = 0; i < status.size(); i++)
++                    status[i] = status[i] && inBorder(cur_right_pts[i]);
++            }
++            if (STEREO_KLT_MAX_DY > 0) // rectified pair, right camera to the right: same row, and not further right
++            {
++                for (size_t i = 0; i < status.size(); i++)
++                    if (status[i] && (std::fabs(cur_right_pts[i].y - cur_pts[i].y) > STEREO_KLT_MAX_DY ||
++                                      cur_right_pts[i].x > cur_pts[i].x + STEREO_KLT_MAX_DY))
++                        status[i] = 0;
++            }
++            ids_right = ids;
++            reduceVector(cur_right_pts, status);
++            reduceVector(ids_right, status);
++            frame_timing.match_stereo = t_klt.toc(); // per-frame timing: the flow takes the place of both networks
++            frame_timing.stereo_matches = cur_right_pts.size();
++            cur_un_right_pts = undistortedPts(cur_right_pts, m_camera[1]);
++            right_pts_velocity = ptsVelocity(ids_right, cur_un_right_pts, cur_un_right_pts_map, prev_un_right_pts_map);
++        }
++        else if (!cur_pts.empty())
+         {
+             TicToc t_extract_right; // supervins_uzhfpv patch: per-frame timing
+             extract_features_dpl(rightImg, cur_right_pts, cur_dplpts_right_descriptors);

@@ -1,0 +1,78 @@
+diff --git a/supervins_estimator/src/initial/initial_sfm.cpp b/supervins_estimator/src/initial/initial_sfm.cpp
+--- a/supervins_estimator/src/initial/initial_sfm.cpp
++++ b/supervins_estimator/src/initial/initial_sfm.cpp
+@@ -13,6 +13,33 @@
+ 
+ GlobalSFM::GlobalSFM(){}
+ 
++// supervins_uzhfpv patch: whether a point triangulated from two views is usable. Two views without parallax fix no
++// depth: from the same place (a drone standing still, whose SuperPoint keypoints stay on the same whole pixels) the SVD
++// returns any point on the ray, at the camera centre, behind it or at infinity. Upstream keeps those points, and they
++// turn the PnP and BA poses into NaN, so Ceres aborts the node ("Manifold::PlusJacobian computation failed for
++// x: -nan -nan -nan -nan"). Kept: finite, in front of both cameras by more than 1 % of the distance between frame l and
++// the newest frame (the SFM's unit), and seen from directions more than 1 px apart at VINS's 460 px focal length.
++namespace
++{
++const double SFM_MIN_DEPTH = 0.01;
++const double SFM_MIN_PARALLAX = 1.0 / 460.0; // [rad]
++
++bool usableTriangulation(const Eigen::Matrix<double, 3, 4> &Pose0, const Eigen::Matrix<double, 3, 4> &Pose1,
++						 const Vector2d &point0, const Vector2d &point1, const Vector3d &point_3d)
++{
++	if (!point_3d.allFinite())
++		return false;
++	const double depth0 = Pose0.block<1, 3>(2, 0).dot(point_3d) + Pose0(2, 3);
++	const double depth1 = Pose1.block<1, 3>(2, 0).dot(point_3d) + Pose1(2, 3);
++	if (!(depth0 > SFM_MIN_DEPTH && depth1 > SFM_MIN_DEPTH))
++		return false;
++	// the two viewing directions in the world frame (Pose = [R | t], world to camera)
++	const Vector3d ray0 = Pose0.leftCols<3>().transpose() * Vector3d(point0.x(), point0.y(), 1.0);
++	const Vector3d ray1 = Pose1.leftCols<3>().transpose() * Vector3d(point1.x(), point1.y(), 1.0);
++	return std::atan2(ray0.cross(ray1).norm(), ray0.dot(ray1)) > SFM_MIN_PARALLAX;
++}
++} // namespace
++
+ /// @brief 根据两帧位位姿和特征匹配三角化空间点
+ /// @param Pose0 
+ /// @param Pose1 
+@@ -86,7 +113,8 @@
+ 	bool pnp_succ;
+ 	//求解PnP
+ 	pnp_succ = cv::solvePnP(pts_3_vector, pts_2_vector, K, D, rvec, t, 1);
+-	if(!pnp_succ)
++	// supervins_uzhfpv patch: a NaN pose fails this frame, as a failed PnP does
++	if(!pnp_succ || !cv::checkRange(rvec) || !cv::checkRange(t))
+ 	{
+ 		return false;
+ 	}
+@@ -135,6 +163,8 @@
+ 		{
+ 			Vector3d point_3d;
+ 			triangulatePoint(Pose0, Pose1, point0, point1, point_3d);
++			if (!usableTriangulation(Pose0, Pose1, point0, point1, point_3d))
++				continue;
+ 			//将三角化的空间点位置赋值给sfm_f[j]当中的元素，有了空间位置state就算'好'了，这个空间位置是在参考系下的
+ 			sfm_f[j].state = true;
+ 			sfm_f[j].position[0] = point_3d(0);
+@@ -264,6 +294,8 @@
+ 			point1 = sfm_f[j].observation.back().second;
+ 			Vector3d point_3d;
+ 			triangulatePoint(Pose[frame_0], Pose[frame_1], point0, point1, point_3d);
++			if (!usableTriangulation(Pose[frame_0], Pose[frame_1], point0, point1, point_3d))
++				continue;
+ 			sfm_f[j].state = true;
+ 			sfm_f[j].position[0] = point_3d(0);
+ 			sfm_f[j].position[1] = point_3d(1);
+@@ -285,6 +317,12 @@
+ 		cout << "solvePnP  t" << " i " << i <<"  " << t_tmp.x() <<"  "<< t_tmp.y() <<"  "<< t_tmp.z() << endl;
+ 	}
+ */
++	// supervins_uzhfpv patch: never hand Ceres a NaN pose (it aborts the node); the estimator drops the oldest frame and
++	// tries again with the next one
++	for (int i = 0; i < frame_num; i++)
++		if (!c_Quat[i].coeffs().allFinite() || !c_Translation[i].allFinite())
++			return false;
++
+ 	//full BA
+ 	//至此，所有帧的位姿、特征点都有了初值，接下来用ceres对旋转、平移进行优化
+ 	ceres::Problem problem;

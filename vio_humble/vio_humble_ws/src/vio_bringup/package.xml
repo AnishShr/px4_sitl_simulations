@@ -1,0 +1,35 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>vio_bringup</name>
+  <version>0.1.0</version>
+  <description>
+    ROS 2 (Humble) launches for SuperVINS, OpenVINS and LET-VINS (LET-NET2 + VINS-Fusion) on RealSense D435i bags or live streams: the configs from the
+    bag's calibration, the pose recorder (TUM files, ATE), the live plot and the bag player. The ROS 2 counterpart of
+    the ROS 1 package supervins_uzhfpv (supervins_noetic image).
+  </description>
+  <maintainer email="none@example.com">vio_humble</maintainer>
+  <license>GPLv3</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>ros2bag</exec_depend>
+  <exec_depend>rosbag2_py</exec_depend>
+  <exec_depend>rosbag2_storage_mcap</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>tf2_msgs</exec_depend>
+  <exec_depend>python3-opencv</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+  <exec_depend>supervins</exec_depend>
+  <exec_depend>ov_msckf</exec_depend>
+  <exec_depend>let_vins</exec_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

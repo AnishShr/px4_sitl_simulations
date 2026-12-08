@@ -1,0 +1,23 @@
+[submodule "px4_msgs"]
+	path = px4_msgs
+	url = https://github.com/PX4/px4_msgs.git
+	branch = release/1.17
+[submodule "Micro-XRCE-DDS-Agent"]
+	path = Micro-XRCE-DDS-Agent
+	url = https://github.com/eProsima/Micro-XRCE-DDS-Agent.git
+[submodule "firmware/PX4-Autopilot"]
+	path = firmware/PX4-Autopilot
+	url = https://github.com/PX4/PX4-Autopilot.git
+	ignore = untracked
+[submodule "vio_humble/vio_humble_ws/src/open_vins"]
+	path = vio_humble/vio_humble_ws/src/open_vins
+	url = https://github.com/rpng/open_vins.git
+	ignore = dirty
+[submodule "vio_humble/vio_humble_ws/src/SuperVINS"]
+	path = vio_humble/vio_humble_ws/src/SuperVINS
+	url = https://github.com/luohongk/SuperVINS.git
+	ignore = dirty
+[submodule "vio_humble/vio_humble_ws/src/LET-NET2"]
+	path = vio_humble/vio_humble_ws/src/LET-NET2
+	url = https://github.com/linyicheng1/LET-NET2.git
+	ignore = dirty

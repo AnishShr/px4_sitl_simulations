@@ -1,0 +1,24 @@
+# plot_compare.py: several runs' trajectories in one figure, each aligned to the ground truth and labelled with its ATE
+#   python3 /root/vio_humble_ws/src/vio_bringup/scripts/plot_compare.py --config /root/vio_humble_ws/src/vio_bringup/config/compare_plot_carla4_mono.yaml [--dry-run]
+# Paths are relative to `folder` (or absolute). The runs' files are what the launches wrote with results_prefix:=<folder>/<name>.
+
+folder: /root/data/carlaAir/compare4_mono            # on the host: ~/px4_sitl_ws/src/px4_sitl_simulations/vio_humble/data/carlaAir/compare4_mono
+ground_truth: 3_letvins_gt.txt         # TUM, the IMU pose (every run's _gt.txt is the same copy)
+output: compare.png                            # the figure (.png, .pdf or .svg); the ATE table goes next to it as .txt
+title: "CarlaAir d435i_mission_2026-11-17-11-20-29 (simulation), mono (left camera) + IMU, static calibration, sim IMU noise, bag from 0 s, ground truth from 77.1 s, 1x"
+align: se3          # anchor: every run starts on the ground truth's first pose (after the warm-up, gt_start), no fit; se3, sim3: fitted; anchor_yaw: position + yaw only
+max_dt: 0.01        # s: a pose is matched with the ground-truth pose nearest in time, at most this far
+panels: [top, ate]   # any of: top (x-y), side (x-z), height (z over time), ate (bars, SE3 and Sim3 RMSE)
+ate_bars: se3        # se3: one SE(3) bar per run; both: also Sim(3) (align anchor: the error from the start, no fit)
+dpi: 150
+show: true         # also open the figure in a window after saving (needs a display)
+
+# label: the legend name; trajectory: the run's TUM file. Optional per run: color (else yellow, blue, red, pink,
+# brown, ... by order), linestyle (default solid). The ground truth is thick solid black.
+runs:
+  - {label: "LET-NET2 + OpenVINS",   trajectory: 1_let_openvins_openvins.txt,     color: "#E6B800"}  # yellow
+  # - {label: "LET-NET2 + SuperVINS",  trajectory: 2_let_supervins_supervins.txt, color: "#1F5FD6"}  # blue
+  - {label: "LET-VINS",              trajectory: 3_letvins_letvins.txt,         color: "#D62728"}  # red
+  - {label: "OpenVINS",              trajectory: 4_openvins_openvins.txt,       color: "#E377C2"}  # pink
+  # - {label: "SuperVINS",             trajectory: 5_supervins_supervins.txt,     color: "#8C564B"}  # brown
+  # - {label: "LET-NET2 3ch + OpenVINS (hybrid)", trajectory: 1b_let_openvins_3ch_openvins.txt}

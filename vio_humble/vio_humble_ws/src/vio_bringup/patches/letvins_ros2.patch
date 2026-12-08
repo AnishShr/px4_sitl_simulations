@@ -1,0 +1,2905 @@
+diff --git a/VINS/VINS-Fusion/camera_models/COLCON_IGNORE b/VINS/VINS-Fusion/camera_models/COLCON_IGNORE
+new file mode 100644
+index 0000000..ab3df22
+--- /dev/null
++++ b/VINS/VINS-Fusion/camera_models/COLCON_IGNORE
+@@ -0,0 +1 @@
++# vio_bringup patch letvins_ros2.patch: not built by colcon (catkin package, or not a ROS package)
+diff --git a/VINS/VINS-Fusion/global_fusion/COLCON_IGNORE b/VINS/VINS-Fusion/global_fusion/COLCON_IGNORE
+new file mode 100644
+index 0000000..ab3df22
+--- /dev/null
++++ b/VINS/VINS-Fusion/global_fusion/COLCON_IGNORE
+@@ -0,0 +1 @@
++# vio_bringup patch letvins_ros2.patch: not built by colcon (catkin package, or not a ROS package)
+diff --git a/VINS/VINS-Fusion/loop_fusion/COLCON_IGNORE b/VINS/VINS-Fusion/loop_fusion/COLCON_IGNORE
+new file mode 100644
+index 0000000..ab3df22
+--- /dev/null
++++ b/VINS/VINS-Fusion/loop_fusion/COLCON_IGNORE
+@@ -0,0 +1 @@
++# vio_bringup patch letvins_ros2.patch: not built by colcon (catkin package, or not a ROS package)
+diff --git a/VINS/VINS-Fusion/vins_estimator/CMakeLists.txt b/VINS/VINS-Fusion/vins_estimator/CMakeLists.txt
+index 38d5805..f05f287 100644
+--- a/VINS/VINS-Fusion/vins_estimator/CMakeLists.txt
++++ b/VINS/VINS-Fusion/vins_estimator/CMakeLists.txt
+@@ -1,112 +1,38 @@
+-cmake_minimum_required(VERSION 2.8.3)
+-project(vins)
++# ROS 2 (ament_cmake) build of LET-NET2's VINS-Fusion estimator (vio_bringup patch letvins_ros2.patch, the same port as
++# SuperVINS's supervins_ros2.patch). The package is let_vins (catkin's was vins). The TensorRT / CUDA 11.8 parts are
++# gone: LET-NET2 runs in ONNX Runtime (/opt/onnxruntime in the vio_humble image, CUDA or CPU provider), from the model
++# vio_bringup's export_letnet2_onnx.py writes (LET-NET2/weight/letnet2_desc.onnx). camera_models is SuperVINS's ROS 2
++# build of camodocal (LET-NET2's own copy has a COLCON_IGNORE: same package name, and OpenCV 3 constants).
++# Only the ROS node is built; the dataset test programs (KITTI, UMA-VI, deep sea) are not.
++cmake_minimum_required(VERSION 3.8)
++project(let_vins)
+ 
+ set(CMAKE_BUILD_TYPE "Release")
+-set(CMAKE_CXX_FLAGS "-std=c++11")
++set(CMAKE_CXX_STANDARD 17)  # rclcpp (Humble) needs C++17; catkin's build had -std=c++11
+ set(CMAKE_CXX_FLAGS_RELEASE "-O3 -Wall -g")
+ 
+-find_package(catkin REQUIRED COMPONENTS
+-    roscpp
+-    std_msgs
+-    geometry_msgs
+-    nav_msgs
+-    tf
+-    cv_bridge
+-    camera_models
+-    image_transport)
++find_package(ament_cmake REQUIRED)
++set(ROS_DEPENDENCIES rclcpp builtin_interfaces std_msgs geometry_msgs nav_msgs sensor_msgs visualization_msgs
++    tf2_ros cv_bridge camera_models)
++foreach(dep ${ROS_DEPENDENCIES})
++  find_package(${dep} REQUIRED)
++endforeach()
+ 
+ find_package(OpenCV REQUIRED)
+-find_package(Ceres REQUIRED)
+-
+-# ============ CUDA 配置 ============
+-# 设置 CUDA 路径
+-set(CUDA_ROOT "/usr/local/cuda-11.8")
+-
+-# 查找 CUDA 运行时库
+-find_library(CUDA_CUDART_LIBRARY
+-    NAMES cudart
+-    PATHS ${CUDA_ROOT}/lib64
+-          /usr/local/cuda/lib64
+-    NO_DEFAULT_PATH
+-)
+-
+-# 查找 CUDA 其他必要库
+-find_library(CUDA_CUDA_LIBRARY
+-    NAMES cuda
+-    PATHS ${CUDA_ROOT}/lib64/stubs
+-    NO_DEFAULT_PATH
+-)
+-
+-# 检查 CUDA 库是否找到
+-if(CUDA_CUDART_LIBRARY)
+-    message(STATUS "Found CUDA runtime: ${CUDA_CUDART_LIBRARY}")
+-    set(CUDA_LIBRARIES ${CUDA_CUDART_LIBRARY})
+-    
+-    # 如果找到 cuda stubs 库，也添加
+-    if(CUDA_CUDA_LIBRARY)
+-        list(APPEND CUDA_LIBRARIES ${CUDA_CUDA_LIBRARY})
+-    endif()
+-else()
+-    message(WARNING "CUDA runtime library not found, trying system search")
+-    # 让链接器尝试系统路径查找
+-    set(CUDA_LIBRARIES cudart)
+-endif()
+-
+-# 添加 CUDA 头文件路径
+-find_path(CUDA_INCLUDE_DIR
+-    NAMES cuda_runtime.h
+-    PATHS ${CUDA_ROOT}/include
+-    NO_DEFAULT_PATH
+-)
+-
+-if(CUDA_INCLUDE_DIR)
+-    include_directories(${CUDA_INCLUDE_DIR})
+-    message(STATUS "Found CUDA includes: ${CUDA_INCLUDE_DIR}")
+-endif()
+-
+-# ============ TensorRT 配置 ============
+-set(TENSORRT_ROOT "/opt/tensorrt")
+-
+-find_path(TENSORRT_INCLUDE_DIR
+-    NAMES NvInfer.h
+-    PATHS ${TENSORRT_ROOT}/include
+-    NO_DEFAULT_PATH
+-)
+-
+-find_library(TENSORRT_LIBRARY
+-    NAMES nvinfer
+-    PATHS ${TENSORRT_ROOT}/lib
+-    NO_DEFAULT_PATH
+-)
+-
+-find_library(TENSORRT_ONNXPARSER_LIBRARY
+-    NAMES nvonnxparser
+-    PATHS ${TENSORRT_ROOT}/lib
+-    NO_DEFAULT_PATH
+-)
+-
+-if(TENSORRT_INCLUDE_DIR AND TENSORRT_LIBRARY)
+-    message(STATUS "Found TensorRT: ${TENSORRT_INCLUDE_DIR}")
+-    include_directories(${TENSORRT_INCLUDE_DIR})
+-    add_definitions(-DUSE_TENSORRT)
+-else()
+-    message(WARNING "TensorRT not found, building without TensorRT support")
++find_package(Ceres REQUIRED)  # Ceres 2.1 in /usr/local (the vio_humble image)
++set(ONNXRUNTIME_ROOTDIR "/opt/onnxruntime")
++if(NOT EXISTS "${ONNXRUNTIME_ROOTDIR}/include/onnxruntime_cxx_api.h")
++  message(FATAL_ERROR "ONNX Runtime not found in ${ONNXRUNTIME_ROOTDIR} (build in the vio_humble image)")
+ endif()
++include_directories("${ONNXRUNTIME_ROOTDIR}/include")
++link_directories("${ONNXRUNTIME_ROOTDIR}/lib")
+ 
+-include_directories(${catkin_INCLUDE_DIRS} ${CERES_INCLUDE_DIRS})
+-
++include_directories(${CERES_INCLUDE_DIRS})
+ set(CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/cmake)
+ find_package(Eigen3)
+-include_directories(
+-  ${catkin_INCLUDE_DIRS}
+-  ${EIGEN3_INCLUDE_DIR}
+-  ${TENSORRT_INCLUDE_DIR}
+-  ${CUDA_INCLUDE_DIR}
+-)
++include_directories(${EIGEN3_INCLUDE_DIR})
+ 
+-catkin_package()
+-
+-add_library(vins_lib
++add_library(let_vins_lib
+     src/estimator/parameters.cpp
+     src/estimator/estimator.cpp
+     src/estimator/feature_manager.cpp
+@@ -123,36 +49,24 @@ add_library(vins_lib
+     src/initial/initial_sfm.cpp
+     src/initial/initial_ex_rotation.cpp
+     src/featureTracker/feature_tracker.cpp
+-    src/featureTracker/sparse_flow.cpp)
+-
+-# 修改链接库配置
+-if(TENSORRT_LIBRARY AND TENSORRT_ONNXPARSER_LIBRARY)
+-    target_link_libraries(vins_lib 
+-        ${catkin_LIBRARIES} 
+-        ${OpenCV_LIBS} 
+-        ${CERES_LIBRARIES} 
+-        ${CUDA_LIBRARIES}  # 使用我们找到的 CUDA 库
+-        ${TENSORRT_LIBRARY}
+-        ${TENSORRT_ONNXPARSER_LIBRARY})
+-else()
+-    target_link_libraries(vins_lib 
+-        ${catkin_LIBRARIES} 
+-        ${OpenCV_LIBS} 
+-        ${CERES_LIBRARIES} 
+-        ${CUDA_LIBRARIES})  # 使用我们找到的 CUDA 库
+-endif()
+-
+-add_executable(vins_node src/rosNodeTest.cpp)
+-target_link_libraries(vins_node vins_lib) 
+-
+-add_executable(kitti_odom_test src/KITTIOdomTest.cpp)
+-target_link_libraries(kitti_odom_test vins_lib) 
+-
+-add_executable(kitti_gps_test src/KITTIGPSTest.cpp)
+-target_link_libraries(kitti_gps_test vins_lib) 
+-
+-add_executable(uma_node src/umaviTest.cpp)
+-target_link_libraries(uma_node vins_lib)
+-
+-add_executable(sea_node src/deepseaTest.cpp)
+-target_link_libraries(sea_node vins_lib)
+\ No newline at end of file
++    src/featureTracker/let_net.cpp
++    src/featureTracker/superpoint.cpp)
++ament_target_dependencies(let_vins_lib ${ROS_DEPENDENCIES})
++target_link_libraries(let_vins_lib ${OpenCV_LIBS} ${CERES_LIBRARIES} onnxruntime)
++
++# The LET-NET2 repository (three levels up), for relative let_model paths in the configs
++get_filename_component(LET_NET2_ROOT "${PROJECT_SOURCE_DIR}/../../.." ABSOLUTE)
++add_executable(let_vins_node src/let_vins_main.cpp)
++target_compile_definitions(let_vins_node PRIVATE LET_NET2_ROOT="${LET_NET2_ROOT}")
++ament_target_dependencies(let_vins_node ${ROS_DEPENDENCIES})
++target_link_libraries(let_vins_node let_vins_lib)
++
++# LET-NET2's output as camera images, for estimators that take images (stock OpenVINS: images:=let)
++add_executable(let_image_node src/let_image_main.cpp src/featureTracker/let_net.cpp)
++target_include_directories(let_image_node PRIVATE src)
++ament_target_dependencies(let_image_node rclcpp sensor_msgs cv_bridge)
++target_link_libraries(let_image_node ${OpenCV_LIBS} onnxruntime)
++
++install(TARGETS let_vins_node let_image_node DESTINATION lib/${PROJECT_NAME})
++
++ament_package()
+diff --git a/VINS/VINS-Fusion/vins_estimator/package.xml b/VINS/VINS-Fusion/vins_estimator/package.xml
+index 93df9c2..efcf019 100644
+--- a/VINS/VINS-Fusion/vins_estimator/package.xml
++++ b/VINS/VINS-Fusion/vins_estimator/package.xml
+@@ -1,60 +1,29 @@
+ <?xml version="1.0"?>
+-<package>
+-  <name>vins</name>
++<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
++<!-- ROS 2 (ament_cmake) manifest (vio_bringup patch letvins_ros2.patch). The catkin package was "vins". System
++     dependencies (OpenCV, Ceres 2.1, ONNX Runtime GPU in /opt/onnxruntime, CUDA, cuDNN) come from the vio_humble image;
++     camera_models is SuperVINS's ROS 2 build in this workspace. -->
++<package format="3">
++  <name>let_vins</name>
+   <version>0.0.0</version>
+-  <description>The vins package</description>
+-
+-  <!-- One maintainer tag required, multiple allowed, one person per tag --> 
+-  <!-- Example:  -->
+-  <!-- <maintainer email="jane.doe@example.com">Jane Doe</maintainer> -->
++  <description>LET-NET2 + VINS-Fusion (linyicheng1/LET-NET2, VINS/VINS-Fusion), ROS 2 port</description>
+   <maintainer email="qintonguav@gmail.com">qintong</maintainer>
+-
+-
+-  <!-- One license tag required, multiple allowed, one license per tag -->
+-  <!-- Commonly used license strings: -->
+-  <!--   BSD, MIT, Boost Software License, GPLv2, GPLv3, LGPLv2.1, LGPLv3 -->
+   <license>GPLv3</license>
+ 
++  <buildtool_depend>ament_cmake</buildtool_depend>
+ 
+-  <!-- Url tags are optional, but mutiple are allowed, one per tag -->
+-  <!-- Optional attribute type can be: website, bugtracker, or repository -->
+-  <!-- Example: -->
+-  <!-- <url type="website">http://wiki.ros.org/vins_estimator</url> -->
+-
+-
+-  <!-- Author tags are optional, mutiple are allowed, one per tag -->
+-  <!-- Authors do not have to be maintianers, but could be -->
+-  <!-- Example: -->
+-  <!-- <author email="jane.doe@example.com">Jane Doe</author> -->
+-
++  <depend>rclcpp</depend>
++  <depend>builtin_interfaces</depend>
++  <depend>std_msgs</depend>
++  <depend>geometry_msgs</depend>
++  <depend>nav_msgs</depend>
++  <depend>sensor_msgs</depend>
++  <depend>visualization_msgs</depend>
++  <depend>tf2_ros</depend>
++  <depend>cv_bridge</depend>
++  <depend>camera_models</depend>
+ 
+-  <!-- The *_depend tags are used to specify dependencies -->
+-  <!-- Dependencies can be catkin packages or system dependencies -->
+-  <!-- Examples: -->
+-  <!-- Use build_depend for packages you need at compile time: -->
+-  <!--   <build_depend>message_generation</build_depend> -->
+-  <!-- Use buildtool_depend for build tool packages: -->
+-  <!--   <buildtool_depend>catkin</buildtool_depend> -->
+-  <!-- Use run_depend for packages you need at runtime: -->
+-  <!--   <run_depend>message_runtime</run_depend> -->
+-  <!-- Use test_depend for packages you need only for testing: -->
+-  <!--   <test_depend>gtest</test_depend> -->
+-  <buildtool_depend>catkin</buildtool_depend>
+-  <build_depend>roscpp</build_depend>
+-  <build_depend>image_transport</build_depend>
+-  <build_depend>camera_models</build_depend>
+-
+-  <run_depend>roscpp</run_depend>
+-  <run_depend>image_transport</run_depend>
+-  <run_depend>camera_models</run_depend>
+-
+-
+-  <!-- The export tag contains other, unspecified, tags -->
+   <export>
+-    <!-- You can specify that this package is a metapackage here: -->
+-    <!-- <metapackage/> -->
+-
+-    <!-- Other tools can request additional information be placed here -->
+-
++    <build_type>ament_cmake</build_type>
+   </export>
+ </package>
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/estimator/estimator.cpp b/VINS/VINS-Fusion/vins_estimator/src/estimator/estimator.cpp
+index 05bf448..ed00c30 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/estimator/estimator.cpp
++++ b/VINS/VINS-Fusion/vins_estimator/src/estimator/estimator.cpp
+@@ -173,6 +173,9 @@ void Estimator::inputImage(double t, const cv::Mat &_img, const cv::Mat &_img1)
+     {
+         cv::Mat imgTrack = featureTracker.getTrackImage();
+         pubTrackImage(imgTrack, t);
++        // letvins_ros2.patch: LET-NET2's output (the maps LK tracks on), for the live plot; only while subscribed
++        if (FLOW_TYPE == LET_FLOW && letFeatureWanted())
++            pubLetFeature(featureTracker.getLetFeature(), t);
+     }
+     
+     if(MULTIPLE_THREAD)  
+@@ -320,9 +323,9 @@ void Estimator::processMeasurements()
+ 
+             printStatistics(*this, 0);
+ 
+-            std_msgs::Header header;
++            std_msgs::msg::Header header; // ROS 2
+             header.frame_id = "world";
+-            header.stamp = ros::Time(feature.first);
++            header.stamp = toRosTime(feature.first); // ROS 2: was ros::Time(feature.first)
+ 
+             pubOdometry(*this, header);
+             pubKeyPoses(*this, header);
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/estimator/estimator.h b/VINS/VINS-Fusion/vins_estimator/src/estimator/estimator.h
+index 05d5fde..d531abc 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/estimator/estimator.h
++++ b/VINS/VINS-Fusion/vins_estimator/src/estimator/estimator.h
+@@ -11,8 +11,8 @@
+  
+ #include <thread>
+ #include <mutex>
+-#include <std_msgs/Header.h>
+-#include <std_msgs/Float32.h>
++#include <std_msgs/msg/header.hpp> // ROS 2: was <std_msgs/Header.h>
++#include <std_msgs/msg/float32.hpp> // ROS 2: was <std_msgs/Float32.h>
+ #include <ceres/ceres.h>
+ #include <unordered_map>
+ #include <queue>
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/estimator/feature_manager.h b/VINS/VINS-Fusion/vins_estimator/src/estimator/feature_manager.h
+index f60927e..47ac990 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/estimator/feature_manager.h
++++ b/VINS/VINS-Fusion/vins_estimator/src/estimator/feature_manager.h
+@@ -19,8 +19,7 @@ using namespace std;
+ #include <eigen3/Eigen/Dense>
+ using namespace Eigen;
+ 
+-#include <ros/console.h>
+-#include <ros/assert.h>
++#include "../utility/ros_compat.h" // ROS 2: was <ros/console.h> and <ros/assert.h>
+ 
+ #include "parameters.h"
+ #include "../utility/tic_toc.h"
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/estimator/parameters.cpp b/VINS/VINS-Fusion/vins_estimator/src/estimator/parameters.cpp
+index 5529fee..0a8228a 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/estimator/parameters.cpp
++++ b/VINS/VINS-Fusion/vins_estimator/src/estimator/parameters.cpp
+@@ -47,27 +47,19 @@ double F_THRESHOLD;
+ int SHOW_TRACK;
+ int FLOW_BACK;
+ 
+-std::string ENCODER_PATH;
+-std::string REFINE_PATH;
+ int FLOW_TYPE;
+-int GRAY_NET;
++std::string LET_MODEL_PATH;
++std::string LET_DEVICE;
++int LET_THREADS;
++std::string TIMING_PATH;
++int DETECTOR;
++bool DETECT_ON_LET;
++bool DRAW_ON_LET;
++std::string SUPERPOINT_MODEL;
++int SUPERPOINT_SIZE;
+ 
+-
+-template <typename T>
+-T readParam(ros::NodeHandle &n, std::string name)
+-{
+-    T ans;
+-    if (n.getParam(name, ans))
+-    {
+-        ROS_INFO_STREAM("Loaded " << name << ": " << ans);
+-    }
+-    else
+-    {
+-        ROS_ERROR_STREAM("Failed to load " << name);
+-        n.shutdown();
+-    }
+-    return ans;
+-}
++// ROS 2 (letvins_ros2.patch): readParam(ros::NodeHandle &, name) removed; nothing called it, the config file is read
++// with OpenCV below
+ 
+ void readParameters(std::string config_file)
+ {
+@@ -85,14 +77,79 @@ void readParameters(std::string config_file)
+         std::cerr << "ERROR: Wrong path to settings" << std::endl;
+     }
+ 
+-    fsSettings["encoder_path"] >> ENCODER_PATH;
+-    fsSettings["refine_path"] >> REFINE_PATH;
++    // letvins_ros2.patch: LET-NET2 through ONNX Runtime (the TensorRT keys encoder_path, refine_path, gray_net are gone)
++    if (fsSettings["flow_type"].empty())
++    {
++        ROS_ERROR("%s: no flow_type (0: KLT on the images, 2: LET-NET2)", config_file.c_str());
++        ROS_BREAK();
++    }
+     FLOW_TYPE = fsSettings["flow_type"];
+-    GRAY_NET = fsSettings["gray_net"];
+-    std::cout<<"encoder_path " <<ENCODER_PATH<<std::endl;
+-    std::cout<<"refine_path " <<REFINE_PATH<<std::endl;
+-    std::cout<<"flow_type " <<FLOW_TYPE<<std::endl;
+-    std::cout<<"gray_net " <<GRAY_NET<<std::endl;
++    if (FLOW_TYPE != OP_FLOW && FLOW_TYPE != LET_FLOW)
++    {
++        ROS_ERROR("flow_type %d: use 0 (KLT on the images) or 2 (LET-NET2); 1 and 3 need networks LET-NET2 doesn't "
++                  "publish", FLOW_TYPE);
++        ROS_BREAK();
++    }
++    LET_MODEL_PATH.clear();
++    LET_DEVICE = "cuda";
++    LET_THREADS = 0;
++    // letvins_ros2.patch: the detector and the image it runs on
++    std::string detector = "gftt", detect_on = "image";
++    if (!fsSettings["detector"].empty())
++        fsSettings["detector"] >> detector;
++    if (!fsSettings["detect_on"].empty())
++        fsSettings["detect_on"] >> detect_on;
++    if ((detector != "gftt" && detector != "superpoint") || (detect_on != "image" && detect_on != "let"))
++    {
++        ROS_ERROR("detector %s, detect_on %s: use detector gftt or superpoint, detect_on image or let",
++                  detector.c_str(), detect_on.c_str());
++        ROS_BREAK();
++    }
++    std::string draw_on = "image";
++    if (!fsSettings["draw_on"].empty())
++        fsSettings["draw_on"] >> draw_on;
++    if (draw_on != "image" && draw_on != "let")
++    {
++        ROS_ERROR("draw_on %s: use image or let", draw_on.c_str());
++        ROS_BREAK();
++    }
++    DRAW_ON_LET = draw_on == "let";
++    DETECTOR = detector == "superpoint" ? SUPERPOINT_DETECTOR : GFTT_DETECTOR;
++    DETECT_ON_LET = detect_on == "let";
++    SUPERPOINT_MODEL.clear();
++    SUPERPOINT_SIZE = 0;
++    if (DETECTOR == SUPERPOINT_DETECTOR)
++    {
++        if (fsSettings["superpoint_model"].empty())
++        {
++            ROS_ERROR("%s: detector superpoint needs superpoint_model", config_file.c_str());
++            ROS_BREAK();
++        }
++        fsSettings["superpoint_model"] >> SUPERPOINT_MODEL;
++        SUPERPOINT_SIZE = fsSettings["superpoint_size"]; // 0 when the config doesn't have it: full size
++    }
++    if (FLOW_TYPE == LET_FLOW || DETECT_ON_LET)
++    {
++        if (fsSettings["let_model"].empty() || fsSettings["let_device"].empty())
++        {
++            ROS_ERROR("%s: flow_type 2 and detect_on let need let_model and let_device", config_file.c_str());
++            ROS_BREAK();
++        }
++        fsSettings["let_model"] >> LET_MODEL_PATH;
++    }
++    // LET-NET2's device and threads, which SuperPoint uses too (detector superpoint, also with flow_type 0)
++    if (!fsSettings["let_device"].empty())
++        fsSettings["let_device"] >> LET_DEVICE;
++    if (!fsSettings["let_threads"].empty())
++        LET_THREADS = fsSettings["let_threads"];
++    TIMING_PATH.clear();
++    if (!fsSettings["timing_path"].empty())
++        fsSettings["timing_path"] >> TIMING_PATH;
++    ROS_INFO("flow_type %d (%s)%s%s; new features: %s on the %s", FLOW_TYPE,
++             FLOW_TYPE == LET_FLOW ? "LET-NET2 feature maps" : "KLT on the images",
++             FLOW_TYPE == LET_FLOW || DETECT_ON_LET ? ", LET-NET2 on " : "",
++             FLOW_TYPE == LET_FLOW || DETECT_ON_LET ? LET_DEVICE.c_str() : "", detector.c_str(),
++             DETECT_ON_LET ? "LET-NET2 map (grey)" : "grey image");
+ 
+     fsSettings["image0_topic"] >> IMAGE0_TOPIC;
+     fsSettings["image1_topic"] >> IMAGE1_TOPIC;
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/estimator/parameters.h b/VINS/VINS-Fusion/vins_estimator/src/estimator/parameters.h
+index b9f0637..4294d58 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/estimator/parameters.h
++++ b/VINS/VINS-Fusion/vins_estimator/src/estimator/parameters.h
+@@ -9,7 +9,7 @@
+ 
+ #pragma once
+ 
+-#include <ros/ros.h>
++#include "../utility/ros_compat.h" // ROS 2: was <ros/ros.h>
+ #include <vector>
+ #include <eigen3/Eigen/Dense>
+ #include "../utility/utility.h"
+@@ -64,10 +64,32 @@ extern double F_THRESHOLD;
+ extern int SHOW_TRACK;
+ extern int FLOW_BACK;
+ 
+-extern std::string ENCODER_PATH;
+-extern std::string REFINE_PATH;
++// LET-NET2 (letvins_ros2.patch: ONNX Runtime in place of the TensorRT engines). flow_type picks the optical flow:
++//   0 (OP_FLOW)   VINS-Fusion's own: pyramidal LK on the grey images (no network; a plain VINS-Fusion baseline)
++//   2 (LET_FLOW)  LET-NET2: the same LK on the network's 3-channel feature maps (what the authors' configs use)
++// 1 (LEARNED_FLOW) and 3 (LET_COV) need networks that LET-NET2 doesn't publish and are refused.
+ extern int FLOW_TYPE;
+-extern int GRAY_NET;
++extern std::string LET_MODEL_PATH; // let_model: the ONNX model (export_letnet2_onnx.py); relative: to the LET-NET2 repo
++extern std::string LET_DEVICE;     // let_device: cuda or cpu (ONNX Runtime's execution provider)
++extern int LET_THREADS;            // let_threads: CPU threads of ONNX Runtime (0: its default)
++extern std::string TIMING_PATH;    // timing_path: per-frame front-end timing file; empty or missing: none
++// letvins_ros2.patch: how new features are found (where the tracker has fewer than max_cnt)
++//   detector:  gftt (cv::goodFeaturesToTrack, VINS-Fusion's) or superpoint (SuperPoint keypoints, superpoint.h)
++//   detect_on: image (the grey camera image) or let (LET-NET2's map as grey, BGR2GRAY; needs let_model even with
++//              flow_type 0)
++//   superpoint_model: SuperVINS's weights_dpl/superpoint.onnx (absolute); superpoint_size: its longer image side, 0: full
++// Missing keys: gftt on the image, VINS-Fusion's behaviour.
++// draw_on: what image_track's tracks are drawn on: image (the grey images) or let (LET-NET2's 3-channel maps, what KLT
++// tracks on: flow_type 2's, or the input images when they are let_image_node's bgr8 maps). Missing: image.
++// Input images in bgr8 (let_image_node output bgr) are LET-NET2's maps already: KLT on them as flow_type 2 does,
++// detection on their grey (BGR2GRAY), no network in this node.
++extern bool DRAW_ON_LET;
++extern int DETECTOR;
++extern bool DETECT_ON_LET;
++extern std::string SUPERPOINT_MODEL;
++extern int SUPERPOINT_SIZE;
++#define GFTT_DETECTOR 0
++#define SUPERPOINT_DETECTOR 1
+ 
+ #define OP_FLOW 0
+ #define LEARNED_FLOW 1
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/factor/imu_factor.h b/VINS/VINS-Fusion/vins_estimator/src/factor/imu_factor.h
+index 9fe3ce0..1666d5e 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/factor/imu_factor.h
++++ b/VINS/VINS-Fusion/vins_estimator/src/factor/imu_factor.h
+@@ -8,7 +8,7 @@
+  *******************************************************/
+ 
+ #pragma once
+-#include <ros/assert.h>
++#include "../utility/ros_compat.h" // ROS 2: was <ros/assert.h>
+ #include <iostream>
+ #include <eigen3/Eigen/Dense>
+ 
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/factor/initial_bias_factor.h b/VINS/VINS-Fusion/vins_estimator/src/factor/initial_bias_factor.h
+index 0758a1e..721d1bb 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/factor/initial_bias_factor.h
++++ b/VINS/VINS-Fusion/vins_estimator/src/factor/initial_bias_factor.h
+@@ -11,7 +11,7 @@
+ 
+ #pragma once
+ 
+-#include <ros/assert.h>
++#include "../utility/ros_compat.h" // ROS 2: was <ros/assert.h>
+ #include <ceres/ceres.h>
+ #include <Eigen/Dense>
+ #include "../utility/utility.h"
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/factor/initial_pose_factor.h b/VINS/VINS-Fusion/vins_estimator/src/factor/initial_pose_factor.h
+index 47bd91c..934e2fe 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/factor/initial_pose_factor.h
++++ b/VINS/VINS-Fusion/vins_estimator/src/factor/initial_pose_factor.h
+@@ -11,7 +11,7 @@
+ 
+ #pragma once
+ 
+-#include <ros/assert.h>
++#include "../utility/ros_compat.h" // ROS 2: was <ros/assert.h>
+ #include <ceres/ceres.h>
+ #include <Eigen/Dense>
+ #include "../utility/utility.h"
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/factor/marginalization_factor.h b/VINS/VINS-Fusion/vins_estimator/src/factor/marginalization_factor.h
+index b0fc1f9..4c9bc95 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/factor/marginalization_factor.h
++++ b/VINS/VINS-Fusion/vins_estimator/src/factor/marginalization_factor.h
+@@ -9,8 +9,7 @@
+ 
+ #pragma once
+ 
+-#include <ros/ros.h>
+-#include <ros/console.h>
++#include "../utility/ros_compat.h" // ROS 2: was <ros/ros.h> and <ros/console.h>
+ #include <cstdlib>
+ #include <pthread.h>
+ #include <ceres/ceres.h>
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/factor/projectionOneFrameTwoCamFactor.h b/VINS/VINS-Fusion/vins_estimator/src/factor/projectionOneFrameTwoCamFactor.h
+index 94d88fa..b8b4e4a 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/factor/projectionOneFrameTwoCamFactor.h
++++ b/VINS/VINS-Fusion/vins_estimator/src/factor/projectionOneFrameTwoCamFactor.h
+@@ -11,7 +11,7 @@
+ 
+ #pragma once
+ 
+-#include <ros/assert.h>
++#include "../utility/ros_compat.h" // ROS 2: was <ros/assert.h>
+ #include <ceres/ceres.h>
+ #include <Eigen/Dense>
+ #include "../utility/utility.h"
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/factor/projectionTwoFrameOneCamFactor.h b/VINS/VINS-Fusion/vins_estimator/src/factor/projectionTwoFrameOneCamFactor.h
+index a7650a1..4719165 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/factor/projectionTwoFrameOneCamFactor.h
++++ b/VINS/VINS-Fusion/vins_estimator/src/factor/projectionTwoFrameOneCamFactor.h
+@@ -11,7 +11,7 @@
+ 
+ #pragma once
+ 
+-#include <ros/assert.h>
++#include "../utility/ros_compat.h" // ROS 2: was <ros/assert.h>
+ #include <ceres/ceres.h>
+ #include <Eigen/Dense>
+ #include "../utility/utility.h"
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/factor/projectionTwoFrameTwoCamFactor.h b/VINS/VINS-Fusion/vins_estimator/src/factor/projectionTwoFrameTwoCamFactor.h
+index fb6220b..41db841 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/factor/projectionTwoFrameTwoCamFactor.h
++++ b/VINS/VINS-Fusion/vins_estimator/src/factor/projectionTwoFrameTwoCamFactor.h
+@@ -11,7 +11,7 @@
+ 
+ #pragma once
+ 
+-#include <ros/assert.h>
++#include "../utility/ros_compat.h" // ROS 2: was <ros/assert.h>
+ #include <ceres/ceres.h>
+ #include <Eigen/Dense>
+ #include "../utility/utility.h"
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/factor/projection_factor.h b/VINS/VINS-Fusion/vins_estimator/src/factor/projection_factor.h
+index 952cecc..deb2e64 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/factor/projection_factor.h
++++ b/VINS/VINS-Fusion/vins_estimator/src/factor/projection_factor.h
+@@ -9,7 +9,7 @@
+ 
+ #pragma once
+ 
+-#include <ros/assert.h>
++#include "../utility/ros_compat.h" // ROS 2: was <ros/assert.h>
+ #include <ceres/ceres.h>
+ #include <Eigen/Dense>
+ #include "../utility/utility.h"
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/featureTracker/feature_tracker.cpp b/VINS/VINS-Fusion/vins_estimator/src/featureTracker/feature_tracker.cpp
+index 54f18b7..f52072a 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/featureTracker/feature_tracker.cpp
++++ b/VINS/VINS-Fusion/vins_estimator/src/featureTracker/feature_tracker.cpp
+@@ -10,6 +10,9 @@
+  *******************************************************/
+ 
+ #include "feature_tracker.h"
++#include <chrono>
++#include <fstream>
++#include <iomanip>
+ 
+ 
+ double get_weight(uchar pixel) {
+@@ -67,15 +70,79 @@ FeatureTracker::FeatureTracker()
+     hasPrediction = false;
+ }
+ 
++// letvins_ros2.patch: LET-NET2 in ONNX Runtime (let_model, let_device, let_threads), only for flow_type 2; run once at
++// the configured image size, so the bag doesn't start before the GPU is ready
+ void FeatureTracker::load_model()
+ {
+-    if (FLOW_TYPE == LEARNED_FLOW)
++    if (FLOW_TYPE == LET_FLOW || DETECT_ON_LET)
+     {
+-        // encoder_ = std::make_shared<TRTInferV3>(ENCODER_PATH);
+-        // refine_ = std::make_shared<SparsFlowTRT>(REFINE_PATH);
++        let_net_ = std::make_shared<LetNet>(LET_MODEL_PATH, LET_DEVICE, LET_THREADS);
++        let_net_->warmUp(ROW, COL);
++    }
++    if (DETECTOR == SUPERPOINT_DETECTOR) // on LET-NET2's device
++    {
++        superpoint_ = std::make_shared<SuperPoint>(SUPERPOINT_MODEL, LET_DEVICE, LET_THREADS, SUPERPOINT_SIZE);
++        superpoint_->warmUp(ROW, COL);
++    }
++}
++
++void FeatureTracker::logTiming(double net_ms, int net_runs, double total_ms, int n_left, int n_right, double detect_ms,
++                               int n_new)
++{
++    static std::ofstream file;
++    static bool opened = false;
++    if (!opened)
++    {
++        opened = true;
++        if (!TIMING_PATH.empty())
++        {
++            file.open(TIMING_PATH, std::ios::out);
++            file << "# stamp net_ms net_images front_end_ms features_left features_right detect_ms new_features "
++                    "(flow_type " << FLOW_TYPE << ", " << (stereo_cam ? "stereo" : "mono") << ", detector "
++                 << (DETECTOR == SUPERPOINT_DETECTOR ? "superpoint" : "gftt") << " on the "
++                 << (DETECT_ON_LET ? "LET map" : "image") << ")\n";
++        }
++    }
++    if (file.is_open())
++        file << std::fixed << std::setprecision(6) << cur_time << std::setprecision(3) << " " << net_ms << " "
++             << net_runs << " " << total_ms << " " << n_left << " " << n_right << " " << detect_ms << " " << n_new
++             << std::endl;
++
++    static std::chrono::steady_clock::time_point since = std::chrono::steady_clock::now();
++    static int frames = 0, runs = 0;
++    static double sum_net = 0.0, sum_total = 0.0, max_total = 0.0, max_image = 0.0, sum_detect = 0.0;
++    static int new_features = 0;
++    sum_detect += detect_ms;
++    new_features += n_new;
++    frames++;
++    runs += net_runs;
++    sum_net += net_ms;
++    if (net_runs > 0)
++        max_image = std::max(max_image, net_ms / net_runs);
++    sum_total += total_ms;
++    max_total = std::max(max_total, total_ms);
++    const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - since).count();
++    if (elapsed >= 2.0)
++    {
++        const char *setup = stereo_cam ? "stereo" : "mono";
++        if (FLOW_TYPE == LET_FLOW)
++            ROS_INFO("[timing] %s: front end %.1f ms/frame (max %.1f), %d frames in %.1f s (%.1f Hz); LET-NET2 "
++                     "inference %.1f ms/frame = %.1f ms/image (max %.1f) x %.2f images/frame; %d features%s",
++                     setup, sum_total / frames, max_total, frames, elapsed, frames / elapsed, sum_net / frames,
++                     runs ? sum_net / runs : 0.0, max_image, double(runs) / frames, n_left,
++                     stereo_cam ? (", " + std::to_string(n_right) + " in the right image").c_str() : "");
++        else
++            ROS_INFO("[timing] %s: front end %.1f ms/frame (max %.1f), %d frames in %.1f s (%.1f Hz), no network "
++                     "(flow_type 0); %d features%s", setup, sum_total / frames, max_total, frames, elapsed,
++                     frames / elapsed, n_left,
++                     stereo_cam ? (", " + std::to_string(n_right) + " in the right image").c_str() : "");
++        ROS_INFO("[timing] %s: detection (%s on the %s) %.1f ms/frame, %.1f new features/frame", setup,
++                 DETECTOR == SUPERPOINT_DETECTOR ? "superpoint" : "gftt", DETECT_ON_LET ? "LET map" : "image",
++                 sum_detect / frames, double(new_features) / frames);
++        since = std::chrono::steady_clock::now();
++        frames = runs = new_features = 0;
++        sum_net = sum_total = max_total = max_image = sum_detect = 0.0;
+     }
+-    // lk_encoder_ = std::make_shared<LKFlowInfer>("/home/linyi/VO/HyperVOTrain/weights/SparseFlow_lk_752.engine");
+-    let_net_ = std::make_shared<LETFlowInfer>(ENCODER_PATH);
+ }
+ 
+ void FeatureTracker::setMask()
+@@ -121,10 +188,25 @@ map<int, vector<pair<int, Eigen::Matrix<double, 7, 1>>>> FeatureTracker::trackIm
+ {
+     TicToc t_r;
+     cur_time = _cur_time;
+-    cur_img = _img;
++    // letvins_ros2.patch: bgr8 input = let_image_node's LET-NET2 maps: KLT on them (as flow_type 2), the rest on their
++    // grey; no network here
++    const bool map_input = _img.channels() == 3;
++    cv::Mat rightImg = _img1, right_map_in;
++    if (map_input)
++    {
++        cur_let_feat = _img;
++        cv::cvtColor(_img, cur_img, cv::COLOR_BGR2GRAY);
++        if (!_img1.empty())
++        {
++            right_map_in = _img1;
++            cv::cvtColor(_img1, rightImg, cv::COLOR_BGR2GRAY);
++        }
++    }
++    else
++        cur_img = _img;
++    const bool use_let = FLOW_TYPE == LET_FLOW || map_input; // LK on LET-NET2's maps
+     row = cur_img.rows;
+     col = cur_img.cols;
+-    cv::Mat rightImg = _img1;
+     /*
+     {
+         cv::Ptr<cv::CLAHE> clahe = cv::createCLAHE(3.0, cv::Size(8, 8));
+@@ -133,37 +215,17 @@ map<int, vector<pair<int, Eigen::Matrix<double, 7, 1>>>> FeatureTracker::trackIm
+             clahe->apply(rightImg, rightImg);
+     }
+     */
+-    if (FLOW_TYPE == LEARNED_FLOW){
+-        cv::Mat f0;
+-        cur_img.convertTo(f0, CV_32FC1, 1.0f/255);
+-        cur_feat.resize(6);
+-        // encoder_->infer(f0, cur_feat[0], cur_feat[1], cur_feat[2], cur_feat[3], cur_feat[4], cur_feat[5]);
+-        lk_encoder_->infer(f0, cur_lk_feat);
+-        lk_encoder_->build_pyr(cur_lk_feat, cur_lk_pyr);
+-    } else if (FLOW_TYPE == LET_FLOW) {
+-        cv::Mat bgr;
+-        cv::cvtColor(cur_img, bgr, cv::COLOR_GRAY2BGR);
+-        bgr.convertTo(bgr, CV_32FC3);
+-        cv::Mat output = let_net_->infer(bgr);
+-        cv::Mat out_u3;
+-        output.convertTo(cur_let_feat, CV_8UC3);
+-        // cur_let_feat = out_u3.clone();
+-        cv::cvtColor(cur_let_feat, cur_let_feat, cv::COLOR_RGB2BGR);
+-        cv::imwrite("out.png", cur_let_feat);
+-        // cur_let_feat = cv::imread("out.png");
+-    } else if (FLOW_TYPE == LET_COV) {
+-        cv::Mat bgr;
+-        cv::cvtColor(cur_img, bgr, cv::COLOR_GRAY2BGR);
+-        bgr.convertTo(bgr, CV_32FC3);
+-        cv::Mat output, output_cov;
+-        let_net_->infer2(bgr, output_cov, output);
+-        
+-        output.convertTo(output, CV_8UC3);
+-        output_cov.convertTo(cur_cov, CV_8UC1);
+-        GaussianBlur(cur_cov, cur_cov, cv::Size(5, 5), 1.5, 1.5);
+-        cur_let_feat = output.clone();
+-        // cv::imwrite("out.png", cur_let_feat);
+-        // cv::imwrite("cov.png", cur_cov);
++    // letvins_ros2.patch: LET-NET2's feature map of the left image (ONNX Runtime). The TensorRT path fed the grey
++    // image as BGR and swapped the output's channels (RGB2BGR), which doesn't matter to LK; its per-frame
++    // cv::imwrite("out.png") is gone. The LEARNED_FLOW and LET_COV branches are gone (models not published).
++    right_let_feat.release(); // made below only when the left image has features: never last frame's
++    double net_ms = 0.0, detect_ms = 0.0;
++    int net_runs = 0, n_new = 0;
++    if (!map_input && (FLOW_TYPE == LET_FLOW || DETECT_ON_LET)) { // detect_on let: the map even with flow_type 0
++        TicToc t_net;
++        cur_let_feat = let_net_->infer(cur_img);
++        net_ms += t_net.toc();
++        net_runs++;
+     }
+ 
+     cur_pts.clear();
+@@ -176,12 +238,10 @@ map<int, vector<pair<int, Eigen::Matrix<double, 7, 1>>>> FeatureTracker::trackIm
+         if(hasPrediction)
+         {
+             cur_pts = predict_pts;
+-            if (FLOW_TYPE == OP_FLOW) {
++            if (!use_let) {
+                 cv::calcOpticalFlowPyrLK(prev_img, cur_img, prev_pts, cur_pts, status, err, cv::Size(21, 21), 1,
+                     cv::TermCriteria(cv::TermCriteria::COUNT+cv::TermCriteria::EPS, 30, 0.01), cv::OPTFLOW_USE_INITIAL_FLOW);
+-            } else if (FLOW_TYPE == LEARNED_FLOW) {
+-                calcOpticalFlowLearned(prev_feat, cur_feat, prev_pts, cur_pts, status);
+-            } else if (FLOW_TYPE == LET_FLOW || FLOW_TYPE == LET_COV) {
++            } else {
+                 cv::calcOpticalFlowPyrLK(prev_let_feat, cur_let_feat, prev_pts, cur_pts, status, err, cv::Size(21, 21), 1,
+                     cv::TermCriteria(cv::TermCriteria::COUNT+cv::TermCriteria::EPS, 30, 0.01), cv::OPTFLOW_USE_INITIAL_FLOW); 
+             }
+@@ -193,25 +253,17 @@ map<int, vector<pair<int, Eigen::Matrix<double, 7, 1>>>> FeatureTracker::trackIm
+                     succ_num++;
+             }
+             if (succ_num < 10) {
+-                if (FLOW_TYPE == OP_FLOW) {
++                if (!use_let) {
+                     cv::calcOpticalFlowPyrLK(prev_img, cur_img, prev_pts, cur_pts, status, err, cv::Size(21, 21), 3);
+-                } else if (FLOW_TYPE == LEARNED_FLOW) {
+-                    calcOpticalFlowLearned(prev_feat, cur_feat, prev_pts, cur_pts, status);
+-                } else if (FLOW_TYPE == LET_FLOW || FLOW_TYPE == LET_COV) {
++                } else {
+                     cv::calcOpticalFlowPyrLK(prev_let_feat, cur_let_feat, prev_pts, cur_pts, status, err, cv::Size(21, 21), 3);
+                 }
+             }
+         }
+         else {
+-            if (FLOW_TYPE == OP_FLOW) {
++            if (!use_let) {
+                 cv::calcOpticalFlowPyrLK(prev_img, cur_img, prev_pts, cur_pts, status, err, cv::Size(21, 21), 3);
+-            } else if (FLOW_TYPE == LEARNED_FLOW) {
+-                // cur_pts = prev_pts;
+-                // TODO ADD
+-                cv::calcOpticalFlowPyrLK(prev_lk_pyr, cur_lk_pyr, prev_pts, cur_pts, status, err, cv::Size(21, 21), 3);
+-                // calcOpticalFlowLearned(prev_feat, cur_feat, prev_pts, cur_pts, status);
+-                // calcOpticalFlowLearned(kf_feat, cur_feat, kf_pts, cur_pts, status);
+-            } else if (FLOW_TYPE == LET_FLOW || FLOW_TYPE == LET_COV) {
++            } else {
+                 cv::calcOpticalFlowPyrLK(prev_let_feat, cur_let_feat, prev_pts, cur_pts, status, err, cv::Size(21, 21), 3); 
+             }
+         }
+@@ -220,13 +272,10 @@ map<int, vector<pair<int, Eigen::Matrix<double, 7, 1>>>> FeatureTracker::trackIm
+         {
+             vector<uchar> reverse_status;
+             vector<cv::Point2f> reverse_pts = prev_pts;
+-            if (FLOW_TYPE == OP_FLOW) {
++            if (!use_let) {
+                 cv::calcOpticalFlowPyrLK(cur_img, prev_img, cur_pts, reverse_pts, reverse_status, err, cv::Size(21, 21), 1,
+                     cv::TermCriteria(cv::TermCriteria::COUNT+cv::TermCriteria::EPS, 30, 0.01), cv::OPTFLOW_USE_INITIAL_FLOW);
+-            } else if (FLOW_TYPE == LEARNED_FLOW) {
+-                cv::calcOpticalFlowPyrLK(cur_lk_pyr, prev_lk_pyr, cur_pts, reverse_pts, reverse_status, err, cv::Size(21, 21), 1,
+-                    cv::TermCriteria(cv::TermCriteria::COUNT+cv::TermCriteria::EPS, 30, 0.01), cv::OPTFLOW_USE_INITIAL_FLOW);
+-            } else if (FLOW_TYPE == LET_FLOW || FLOW_TYPE == LET_COV) {
++            } else {
+                 cv::calcOpticalFlowPyrLK(cur_let_feat, prev_let_feat, cur_pts, reverse_pts, reverse_status, err, cv::Size(21, 21), 1,
+                     cv::TermCriteria(cv::TermCriteria::COUNT+cv::TermCriteria::EPS, 30, 0.01), cv::OPTFLOW_USE_INITIAL_FLOW);
+             }
+@@ -247,8 +296,6 @@ map<int, vector<pair<int, Eigen::Matrix<double, 7, 1>>>> FeatureTracker::trackIm
+                 status[i] = 0;
+         reduceVector(prev_pts, status);
+         reduceVector(cur_pts, status);
+-        // TODO ADD
+-        reduceVector(kf_pts, status);
+         reduceVector(ids, status);
+         reduceVector(track_cnt, status);
+         ROS_DEBUG("temporal optical flow costs: %fms", t_o.toc());
+@@ -275,11 +322,21 @@ map<int, vector<pair<int, Eigen::Matrix<double, 7, 1>>>> FeatureTracker::trackIm
+                 cout << "mask is empty " << endl;
+             if (mask.type() != CV_8UC1)
+                 cout << "mask type wrong " << endl;
+-            cv::goodFeaturesToTrack(cur_img, n_pts, MAX_CNT - cur_pts.size(), 0.01, MIN_DIST, mask);
++            // letvins_ros2.patch: detector (gftt or superpoint) on detect_on's image (the grey image or LET-NET2's map
++            // as grey); either way the new features are tracked as before (flow_type)
++            cv::Mat detect_img = cur_img;
++            if (DETECT_ON_LET && !map_input) // map input: cur_img is the map's grey already
++                cv::cvtColor(cur_let_feat, detect_img, cv::COLOR_BGR2GRAY);
++            if (DETECTOR == SUPERPOINT_DETECTOR)
++                n_pts = superpoint_->select(detect_img, mask, n_max_cnt, MIN_DIST);
++            else
++                cv::goodFeaturesToTrack(detect_img, n_pts, MAX_CNT - cur_pts.size(), 0.01, MIN_DIST, mask);
+         }
+         else
+             n_pts.clear();
+-        ROS_DEBUG("detect feature costs: %f ms", t_t.toc());
++        detect_ms = t_t.toc();
++        n_new = static_cast<int>(n_pts.size());
++        ROS_DEBUG("detect feature costs: %f ms", detect_ms);
+ 
+         for (auto &p : n_pts)
+         {
+@@ -287,11 +344,6 @@ map<int, vector<pair<int, Eigen::Matrix<double, 7, 1>>>> FeatureTracker::trackIm
+             ids.push_back(n_id++);
+             track_cnt.push_back(1);
+         }
+-        // TODO ADD
+-        if (!n_pts.empty()) {
+-            kf_feat = cur_feat;
+-            kf_pts = cur_pts;
+-        }
+         //printf("feature cnt after add %d\n", (int)ids.size());
+     }
+ 
+@@ -308,57 +360,32 @@ map<int, vector<pair<int, Eigen::Matrix<double, 7, 1>>>> FeatureTracker::trackIm
+         if(!cur_pts.empty())
+         {
+             //printf("stereo image; track feature on right image\n");
+-            if (FLOW_TYPE == LEARNED_FLOW)
+-            {
+-                cv::Mat f1;
+-                rightImg.convertTo(f1, CV_32FC1, 1.0f/255);
+-                lk_encoder_->infer(f1, right_lk_feat);
+-                lk_encoder_->build_pyr(right_lk_feat, right_lk_pyr);
+-            } 
+-            else if (FLOW_TYPE == LET_FLOW) 
+-            {
+-                cv::Mat bgr;
+-                cv::cvtColor(rightImg, bgr, cv::COLOR_GRAY2BGR);
+-                bgr.convertTo(bgr, CV_32FC3);
+-                cv::Mat output = let_net_->infer(bgr);
+-                cv::Mat out_u3;
+-                output.convertTo(right_let_feat, CV_8UC3);
+-                // right_let_feat = out_u3.clone();
+-                cv::cvtColor(right_let_feat, right_let_feat, cv::COLOR_RGB2BGR);
+-            } 
+-            else if (FLOW_TYPE == LET_COV)
++            if (map_input)
++                right_let_feat = right_map_in;
++            else if (FLOW_TYPE == LET_FLOW) // letvins_ros2.patch: as the left image's
+             {
+-                cv::Mat bgr;
+-                cv::cvtColor(rightImg, bgr, cv::COLOR_GRAY2BGR);
+-                bgr.convertTo(bgr, CV_32FC3);
+-                cv::Mat output, output_cov;
+-                let_net_->infer2(bgr, output_cov, output);
+-                output.convertTo(right_let_feat, CV_8UC3);
++                TicToc t_net;
++                right_let_feat = let_net_->infer(rightImg);
++                net_ms += t_net.toc();
++                net_runs++;
+             }
+ 
+             vector<cv::Point2f> reverseLeftPts;
+             vector<uchar> status, statusRightLeft;
+             vector<float> err;
+             // cur left ---- cur right
+-            if (FLOW_TYPE == OP_FLOW) {
++            if (!use_let) {
+                 cv::calcOpticalFlowPyrLK(cur_img, rightImg, cur_pts, cur_right_pts, status, err, cv::Size(21, 21), 3);
+-            } else if (FLOW_TYPE == LEARNED_FLOW) {
+-                // cur_right_pts = cur_pts;
+-                // calcOpticalFlowLearned(cur_feat, right_feat, cur_pts, cur_right_pts, status);
+-                cv::calcOpticalFlowPyrLK(cur_lk_pyr, right_lk_pyr, cur_pts, cur_right_pts, status, err, cv::Size(21, 21), 3);
+-            } else if (FLOW_TYPE == LET_FLOW || FLOW_TYPE == LET_COV) {
++            } else {
+                 cv::calcOpticalFlowPyrLK(cur_let_feat, right_let_feat, cur_pts, cur_right_pts, status, err, cv::Size(21, 21), 3);
+             }
+ 
+             // reverse check cur right ---- cur left
+             if(FLOW_BACK)
+             {
+-                if (FLOW_TYPE == OP_FLOW) {
++                if (!use_let) {
+                     cv::calcOpticalFlowPyrLK(rightImg, cur_img, cur_right_pts, reverseLeftPts, statusRightLeft, err, cv::Size(21, 21), 3);
+-                } else if (FLOW_TYPE == LEARNED_FLOW) {
+-                    // calcOpticalFlowLearned(rightImg, cur_img, cur_right_pts, reverseLeftPts, statusRightLeft);
+-                    cv::calcOpticalFlowPyrLK(right_lk_pyr, cur_lk_pyr, cur_right_pts, reverseLeftPts, statusRightLeft, err, cv::Size(21, 21), 3);
+-                } else if (FLOW_TYPE == LET_FLOW || FLOW_TYPE == LET_COV) {
++                } else {
+                     cv::calcOpticalFlowPyrLK(right_let_feat, cur_let_feat, cur_right_pts, reverseLeftPts, statusRightLeft, err, cv::Size(21, 21), 3);
+                 }
+                 for(size_t i = 0; i < status.size(); i++)
+@@ -400,10 +427,7 @@ map<int, vector<pair<int, Eigen::Matrix<double, 7, 1>>>> FeatureTracker::trackIm
+         drawTrack(cur_img, rightImg, ids, cur_pts, cur_right_pts, prevLeftPtsMap, weights_show);
+ 
+     prev_img = cur_img;
+-    prev_feat = cur_feat;
+-    prev_lk_pyr.swap(cur_lk_pyr);
+-
+-    prev_let_feat = cur_let_feat.clone();
++    prev_let_feat = cur_let_feat; // letvins_ros2.patch: no clone needed, infer returns a new map each frame
+ 
+     prev_pts = cur_pts;
+     prev_un_pts = cur_un_pts;
+@@ -467,6 +491,8 @@ map<int, vector<pair<int, Eigen::Matrix<double, 7, 1>>>> FeatureTracker::trackIm
+     }
+ 
+     //printf("feature track whole time %f\n", t_r.toc());
++    logTiming(net_ms, net_runs, t_r.toc(), static_cast<int>(ids.size()),
++              (!_img1.empty() && stereo_cam) ? static_cast<int>(ids_right.size()) : 0, detect_ms, n_new); // letvins_ros2.patch
+     return featureFrame;
+ }
+ 
+@@ -615,20 +641,26 @@ void FeatureTracker::drawTrack(const cv::Mat &imLeft, const cv::Mat &imRight,
+ {
+     //int rows = imLeft.rows;
+     int cols = imLeft.cols;
++    // letvins_ros2.patch: draw_on let: on LET-NET2's 3-channel maps of this frame (what KLT tracks on), else the
++    // grey images; a right map only when this frame made one (it has left features)
++    auto background = [](const cv::Mat &grey, const cv::Mat &map) {
++        cv::Mat bgr;
++        if (DRAW_ON_LET && !map.empty() && map.size() == grey.size())
++            bgr = map.clone();
++        else
++            cv::cvtColor(grey, bgr, cv::COLOR_GRAY2BGR);
++        return bgr;
++    };
+     if (!imRight.empty() && stereo_cam)
+-        cv::hconcat(imLeft, imRight, imTrack);
++        cv::hconcat(background(imLeft, cur_let_feat), background(imRight, right_let_feat), imTrack);
+     else
+-        imTrack = imLeft.clone();
+-    cv::cvtColor(imTrack, imTrack, cv::COLOR_GRAY2RGB);
++        imTrack = background(imLeft, cur_let_feat);
+ 
+     for (size_t j = 0; j < curLeftPts.size(); j++)
+     {
+         double len = std::min(1.0, 1.0 * track_cnt[j] / 20);
+         double size = 1 + weights[j] * 4;
+         cv::circle(imTrack, curLeftPts[j], 2, cv::Scalar(255 * (1 - len), 0, 255 * len), size);
+-        if (j % 10 ==0) {
+-            std::cout<<"size "<<size<<std::endl;
+-        }
+     }
+     if (!imRight.empty() && stereo_cam)
+     {
+@@ -715,25 +747,16 @@ cv::Mat FeatureTracker::getTrackImage()
+     return imTrack;
+ }
+ 
+-void FeatureTracker::calcOpticalFlowLearned(const std::vector<std::vector<float>>& prevFeature,
+-                                const std::vector<std::vector<float>>& nextFeature,
+-                                const std::vector<cv::Point2f> prevPts,
+-                                std::vector<cv::Point2f>& nextPts,
+-                                std::vector<uchar>& status) const {
+-    std::vector<cv::Point2f> match_pts;
+-    std::vector<uchar> vStatus;
+-    status.clear();
+-    refine_->infer(prevFeature[0], nextFeature[0], prevFeature[3],
+-        prevFeature[1], nextFeature[1], prevFeature[4],
+-        prevFeature[2], nextFeature[2], prevFeature[5],
+-        prevPts, nextPts, match_pts, vStatus);
+-    int num = 0;
+-    for (int i = 0;i < nextPts.size(); i++) {
+-        nextPts[i] = match_pts[i];
+-        status.emplace_back(vStatus[i]);
+-        if (vStatus[i] > 0.5) {
+-            num ++;
+-        }
++cv::Mat FeatureTracker::getLetFeature()
++{
++    // the right map is made only when the left image has features (as upstream tracks the right image only then)
++    if (stereo_cam && !right_let_feat.empty() && right_let_feat.size() == cur_let_feat.size())
++    {
++        cv::Mat both;
++        cv::hconcat(cur_let_feat, right_let_feat, both);
++        return both;
+     }
+-    // std::cout<<"num:"<<num<<std::endl;
++    return cur_let_feat;
+ }
++
++// letvins_ros2.patch: calcOpticalFlowLearned (LEARNED_FLOW, TensorRT refine network) removed
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/featureTracker/feature_tracker.h b/VINS/VINS-Fusion/vins_estimator/src/featureTracker/feature_tracker.h
+index 71bdf4a..e5d3f90 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/featureTracker/feature_tracker.h
++++ b/VINS/VINS-Fusion/vins_estimator/src/featureTracker/feature_tracker.h
+@@ -23,7 +23,8 @@
+ #include "camodocal/camera_models/CataCamera.h"
+ #include "camodocal/camera_models/PinholeCamera.h"
+ #include "../estimator/parameters.h"
+-#include "sparse_flow.hpp"
++#include "let_net.h"
++#include "superpoint.h" // letvins_ros2.patch: was "sparse_flow.hpp" (TensorRT)
+ #include "../utility/tic_toc.h"
+ #include "feature_tracker.h"
+ 
+@@ -61,24 +62,16 @@ public:
+     double distance(cv::Point2f &pt1, cv::Point2f &pt2);
+     void removeOutliers(set<int> &removePtsIds);
+     cv::Mat getTrackImage();
++    cv::Mat getLetFeature(); // letvins_ros2.patch: LET-NET2's map of the last frame (stereo: left | right)
+     bool inBorder(const cv::Point2f &pt);
+ 
+-    void calcOpticalFlowLearned(const std::vector<std::vector<float>>& prevFeature,
+-                                const std::vector<std::vector<float>>& nextFeature,
+-                                const std::vector<cv::Point2f> prevPts,
+-                                std::vector<cv::Point2f>& nextPts,
+-                                std::vector<uchar>& status) const;
+-
+     int row, col;
+     cv::Mat imTrack;
+     cv::Mat mask;
+     cv::Mat fisheye_mask;
+     cv::Mat prev_img, cur_img;
+-    cv::Mat prev_let_feat, cur_let_feat;
+-    cv::Mat cur_cov;
++    cv::Mat prev_let_feat, cur_let_feat; // LET-NET2 feature maps (CV_8UC3) of the previous and current left image
+     cv::Mat right_let_feat;
+-    std::vector<std::vector<float>> prev_feat, cur_feat;
+-    std::vector<std::vector<float>> right_feat;
+     vector<cv::Point2f> n_pts;
+     vector<cv::Point2f> predict_pts;
+     vector<cv::Point2f> predict_pts_debug;
+@@ -97,18 +90,12 @@ public:
+     int n_id;
+     bool hasPrediction;
+ 
+-    std::shared_ptr<TRTInferV3> encoder_;
+-    std::shared_ptr<SparsFlowTRT> refine_;
+-    std::vector<cv::Point2f> kf_pts;
+-    std::vector<std::vector<float>> kf_feat;
+-
+-    /////
+-    std::shared_ptr<LKFlowInfer> lk_encoder_;
+-    std::vector<cv::Mat> prev_lk_feat, cur_lk_feat;
+-    std::vector<cv::Mat> right_lk_feat;
+-    std::vector<cv::Mat> prev_lk_pyr, cur_lk_pyr;
+-    std::vector<cv::Mat> right_lk_pyr;
++    // letvins_ros2.patch: the TensorRT networks (encoder_, refine_, lk_encoder_ of the LEARNED_FLOW and LET_COV
++    // paths, whose models aren't published) and their buffers are gone; LET_FLOW's network runs in ONNX Runtime
++    std::shared_ptr<LetNet> let_net_;
++    std::shared_ptr<SuperPoint> superpoint_; // detector superpoint
+ 
+-    std::shared_ptr<LETFlowInfer> let_net_;
++    // letvins_ros2.patch: front-end timing (TIMING_PATH file per frame, a log line every 2 s)
++    void logTiming(double net_ms, int net_runs, double total_ms, int n_left, int n_right, double detect_ms, int n_new);
+ 
+ };
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/featureTracker/let_net.cpp b/VINS/VINS-Fusion/vins_estimator/src/featureTracker/let_net.cpp
+new file mode 100644
+index 0000000..93b52eb
+--- /dev/null
++++ b/VINS/VINS-Fusion/vins_estimator/src/featureTracker/let_net.cpp
+@@ -0,0 +1,77 @@
++// letvins_ros2.patch: see let_net.h
++#include "let_net.h"
++
++#include <stdexcept>
++#include <vector>
++#include <opencv2/imgproc.hpp>
++#include "../utility/ros_compat.h"
++#include "../utility/tic_toc.h"
++
++LetNet::LetNet(const std::string &model_path, const std::string &device, int threads)
++    : env_(ORT_LOGGING_LEVEL_WARNING, "let_net"),
++      memory_info_(Ort::MemoryInfo::CreateCpu(OrtAllocatorType::OrtArenaAllocator, OrtMemType::OrtMemTypeDefault))
++{
++    if (device != "cuda" && device != "cpu")
++        throw std::runtime_error("let_device " + device + ": use cuda or cpu");
++    Ort::SessionOptions options;
++    options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
++    if (threads > 0)
++        options.SetIntraOpNumThreads(threads);
++    if (device == "cuda")
++    {
++        OrtCUDAProviderOptions cuda{};
++        cuda.device_id = 0;
++        // the image size is fixed through a run: cuDNN picks its algorithms once, in warmUp
++        cuda.cudnn_conv_algo_search = OrtCudnnConvAlgoSearchExhaustive;
++        cuda.do_copy_in_default_stream = 1;
++        options.AppendExecutionProvider_CUDA(cuda);
++    }
++    session_ = std::make_unique<Ort::Session>(env_, model_path.c_str(), options);
++
++    Ort::AllocatorWithDefaultOptions allocator;
++    if (session_->GetInputCount() != 1 || session_->GetOutputCount() != 1)
++        throw std::runtime_error(model_path + ": not export_letnet2_onnx.py's model (one input, one output)");
++    input_name_ = session_->GetInputNameAllocated(0, allocator).get();
++    output_name_ = session_->GetOutputNameAllocated(0, allocator).get();
++    const std::vector<int64_t> in = session_->GetInputTypeInfo(0).GetTensorTypeAndShapeInfo().GetShape();
++    const std::vector<int64_t> out = session_->GetOutputTypeInfo(0).GetTensorTypeAndShapeInfo().GetShape();
++    if (in.size() != 3 || out.size() != 4 || out[3] != 3)
++        throw std::runtime_error(model_path + ": expected input [1,H,W] and output [1,H,W,3] "
++                                              "(export_letnet2_onnx.py's model)");
++    ROS_INFO("LET-NET2 model %s on %s (%s %s, threads %d)", model_path.c_str(), device.c_str(), input_name_.c_str(),
++             output_name_.c_str(), threads);
++}
++
++cv::Mat LetNet::infer(const cv::Mat &gray)
++{
++    if (gray.type() != CV_8UC1)
++        throw std::runtime_error("LetNet::infer: expects a grey CV_8UC1 image");
++    gray.convertTo(input_, CV_32F); // 0..255, as the TensorRT path fed it (bgr.convertTo(bgr, CV_32FC3))
++    const std::vector<int64_t> shape{1, input_.rows, input_.cols};
++    Ort::Value input = Ort::Value::CreateTensor<float>(memory_info_, input_.ptr<float>(), input_.total(),
++                                                       shape.data(), shape.size());
++    const char *in_names[] = {input_name_.c_str()};
++    const char *out_names[] = {output_name_.c_str()};
++    std::vector<Ort::Value> output = session_->Run(Ort::RunOptions{nullptr}, in_names, &input, 1, out_names, 1);
++    const std::vector<int64_t> out_shape = output[0].GetTensorTypeAndShapeInfo().GetShape();
++    if (out_shape.size() != 4 || out_shape[1] != gray.rows || out_shape[2] != gray.cols || out_shape[3] != 3)
++        throw std::runtime_error("LetNet::infer: the model's output isn't [1,H,W,3] for this image");
++    // HWC float -> CV_8UC3 (rounds and saturates, as the TensorRT path's convertTo)
++    cv::Mat feature;
++    cv::Mat(gray.rows, gray.cols, CV_32FC3, output[0].GetTensorMutableData<float>()).convertTo(feature, CV_8UC3);
++    return feature;
++}
++
++void LetNet::warmUp(int rows, int cols)
++{
++    if (rows <= 0 || cols <= 0)
++        return;
++    cv::Mat noise(rows, cols, CV_8UC1);
++    cv::randu(noise, 0, 256);
++    TicToc t;
++    infer(noise);
++    const double first = t.toc();
++    t.tic();
++    infer(noise);
++    ROS_INFO("LET-NET2 warm-up at %dx%d: first run %.0f ms, then %.1f ms", cols, rows, first, t.toc());
++}
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/featureTracker/let_net.h b/VINS/VINS-Fusion/vins_estimator/src/featureTracker/let_net.h
+new file mode 100644
+index 0000000..ce986f1
+--- /dev/null
++++ b/VINS/VINS-Fusion/vins_estimator/src/featureTracker/let_net.h
+@@ -0,0 +1,32 @@
++// letvins_ros2.patch: LET-NET2's feature map through ONNX Runtime, in place of sparse_flow.hpp's TensorRT
++// LETFlowInfer (TensorRT 8.6 / CUDA 11.8 has no kernels for Blackwell GPUs, and its engines aren't published).
++// The model is vio_bringup's export_letnet2_onnx.py output of LET-NET2/weight/letnet2.pth:
++//   input  "image":   float32 [1, H, W], the grey image in 0..255 (any size)
++//   output "feature": float32 [1, H, W, 3] in 0..255, the 3-channel map that cv::calcOpticalFlowPyrLK tracks on
++#pragma once
++
++#include <memory>
++#include <string>
++#include <opencv2/core.hpp>
++#include <onnxruntime_cxx_api.h>
++
++class LetNet
++{
++public:
++    // device: "cuda" (ONNX Runtime's CUDA provider, GPU 0) or "cpu"; threads: CPU threads (0: ONNX Runtime's default)
++    LetNet(const std::string &model_path, const std::string &device, int threads);
++
++    // A grey CV_8UC1 image -> its CV_8UC3 feature map, same size (as the TensorRT path's output.convertTo(CV_8UC3))
++    cv::Mat infer(const cv::Mat &gray);
++
++    // Runs the network once on a rows x cols image, so the first frame of a run doesn't pay for the CUDA kernel
++    // compilation (no sm_120 kernels in ONNX Runtime 1.22: the driver compiles them from PTX) and cuDNN's set-up
++    void warmUp(int rows, int cols);
++
++private:
++    Ort::Env env_;
++    std::unique_ptr<Ort::Session> session_;
++    Ort::MemoryInfo memory_info_;
++    std::string input_name_, output_name_;
++    cv::Mat input_; // CV_32FC1, reused
++};
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/featureTracker/superpoint.cpp b/VINS/VINS-Fusion/vins_estimator/src/featureTracker/superpoint.cpp
+new file mode 100644
+index 0000000..f145dc8
+--- /dev/null
++++ b/VINS/VINS-Fusion/vins_estimator/src/featureTracker/superpoint.cpp
+@@ -0,0 +1,105 @@
++// letvins_ros2.patch: see superpoint.h
++#include "superpoint.h"
++
++#include <algorithm>
++#include <stdexcept>
++#include <opencv2/imgproc.hpp>
++#include "../utility/ros_compat.h"
++#include "../utility/tic_toc.h"
++
++SuperPoint::SuperPoint(const std::string &model_path, const std::string &device, int threads, int size)
++    : env_(ORT_LOGGING_LEVEL_WARNING, "superpoint"),
++      memory_info_(Ort::MemoryInfo::CreateCpu(OrtAllocatorType::OrtArenaAllocator, OrtMemType::OrtMemTypeDefault)),
++      size_(size)
++{
++    if (device != "cuda" && device != "cpu")
++        throw std::runtime_error("device " + device + ": use cuda or cpu");
++    Ort::SessionOptions options;
++    options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
++    if (threads > 0)
++        options.SetIntraOpNumThreads(threads);
++    if (device == "cuda")
++    {
++        OrtCUDAProviderOptions cuda{};
++        cuda.device_id = 0;
++        // the input size is the same every frame: cuDNN picks its algorithms once, in warmUp
++        cuda.cudnn_conv_algo_search = OrtCudnnConvAlgoSearchExhaustive;
++        cuda.do_copy_in_default_stream = 1;
++        options.AppendExecutionProvider_CUDA(cuda);
++    }
++    session_ = std::make_unique<Ort::Session>(env_, model_path.c_str(), options);
++    Ort::AllocatorWithDefaultOptions allocator;
++    if (session_->GetInputCount() != 1 || session_->GetOutputCount() < 2)
++        throw std::runtime_error(model_path + ": not a SuperPoint export (one input; keypoints, scores, ...)");
++    input_name_ = session_->GetInputNameAllocated(0, allocator).get();
++    for (size_t i = 0; i < session_->GetOutputCount(); i++)
++        output_names_.push_back(session_->GetOutputNameAllocated(i, allocator).get());
++    if (output_names_[0] != "keypoints" || output_names_[1] != "scores")
++        throw std::runtime_error(model_path + ": outputs " + output_names_[0] + ", " + output_names_[1] +
++                                 ", expected keypoints, scores (SuperVINS's weights_dpl/superpoint.onnx)");
++    ROS_INFO("SuperPoint model %s on %s (longer side %s, threads %d)", model_path.c_str(), device.c_str(),
++             size > 0 ? std::to_string(size).c_str() : "full", threads);
++}
++
++std::vector<std::pair<cv::Point2f, float>> SuperPoint::detect(const cv::Mat &gray)
++{
++    if (gray.type() != CV_8UC1)
++        throw std::runtime_error("SuperPoint::detect: expects a grey CV_8UC1 image");
++    TicToc t;
++    const int longer = std::max(gray.rows, gray.cols);
++    const double scale = (size_ > 0 && size_ < longer) ? double(size_) / longer : 1.0;
++    cv::Mat small = gray;
++    if (scale != 1.0)
++        cv::resize(gray, small, cv::Size(), scale, scale, cv::INTER_AREA);
++    small.convertTo(input_, CV_32F, 1.0 / 255.0);
++    const std::vector<int64_t> shape{1, 1, input_.rows, input_.cols};
++    Ort::Value input = Ort::Value::CreateTensor<float>(memory_info_, input_.ptr<float>(), input_.total(),
++                                                       shape.data(), shape.size());
++    const char *in_names[] = {input_name_.c_str()};
++    const char *out_names[] = {output_names_[0].c_str(), output_names_[1].c_str()};
++    std::vector<Ort::Value> out = session_->Run(Ort::RunOptions{nullptr}, in_names, &input, 1, out_names, 2);
++    const int64_t n = out[0].GetTensorTypeAndShapeInfo().GetShape()[1];
++    const int64_t *kp = out[0].GetTensorData<int64_t>();
++    const float *score = out[1].GetTensorData<float>();
++    // back to the image's pixels (centres: (x + 0.5) / scale - 0.5)
++    const double sx = double(small.cols) / gray.cols, sy = double(small.rows) / gray.rows;
++    std::vector<std::pair<cv::Point2f, float>> pts;
++    pts.reserve(n);
++    for (int64_t i = 0; i < n; i++)
++        pts.emplace_back(cv::Point2f(float((kp[2 * i] + 0.5) / sx - 0.5), float((kp[2 * i + 1] + 0.5) / sy - 0.5)),
++                         score[i]);
++    std::sort(pts.begin(), pts.end(), [](const auto &a, const auto &b) { return a.second > b.second; });
++    last_ms = t.toc();
++    return pts;
++}
++
++std::vector<cv::Point2f> SuperPoint::select(const cv::Mat &gray, const cv::Mat &mask, int max_cnt, int min_dist)
++{
++    std::vector<cv::Point2f> taken;
++    if (max_cnt <= 0)
++        return taken;
++    cv::Mat free = mask.empty() ? cv::Mat(gray.size(), CV_8UC1, cv::Scalar(255)) : mask.clone();
++    for (const auto &p : detect(gray))
++    {
++        const int x = cvRound(p.first.x), y = cvRound(p.first.y);
++        if (x < 0 || y < 0 || x >= free.cols || y >= free.rows || free.at<uchar>(y, x) != 255)
++            continue;
++        taken.push_back(p.first);
++        if (int(taken.size()) >= max_cnt)
++            break;
++        cv::circle(free, cv::Point(x, y), min_dist, 0, -1);
++    }
++    return taken;
++}
++
++void SuperPoint::warmUp(int rows, int cols)
++{
++    if (rows <= 0 || cols <= 0)
++        return;
++    cv::Mat noise(rows, cols, CV_8UC1);
++    cv::randu(noise, 0, 256);
++    detect(noise);
++    const double first = last_ms;
++    detect(noise);
++    ROS_INFO("SuperPoint warm-up at %dx%d: first run %.0f ms, then %.1f ms", cols, rows, first, last_ms);
++}
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/featureTracker/superpoint.h b/VINS/VINS-Fusion/vins_estimator/src/featureTracker/superpoint.h
+new file mode 100644
+index 0000000..43de50c
+--- /dev/null
++++ b/VINS/VINS-Fusion/vins_estimator/src/featureTracker/superpoint.h
+@@ -0,0 +1,39 @@
++// letvins_ros2.patch: SuperPoint keypoints (ONNX Runtime) in place of cv::goodFeaturesToTrack, for detector
++// "superpoint". The model is SuperVINS's weights_dpl/superpoint.onnx (LightGlue-ONNX's SuperPoint export):
++//   input  "image":     float32 [1, 1, H, W], grey in 0..1 (any size)
++//   outputs "keypoints" int64 [1, N, 2] (x, y in the input), "scores" float32 [1, N], "descriptors" (unused here)
++// The image is shrunk so its longer side is `size` px first (as SuperVINS does, 512), unless size is 0 or larger.
++#pragma once
++
++#include <memory>
++#include <string>
++#include <utility>
++#include <vector>
++#include <opencv2/core.hpp>
++#include <onnxruntime_cxx_api.h>
++
++class SuperPoint
++{
++public:
++    // device: "cuda" or "cpu"; threads: CPU threads (0: ONNX Runtime's default); size: longer image side (0: full)
++    SuperPoint(const std::string &model_path, const std::string &device, int threads, int size);
++
++    // Keypoints of a grey CV_8UC1 image, in its pixel coordinates, with their scores (strongest first)
++    std::vector<std::pair<cv::Point2f, float>> detect(const cv::Mat &gray);
++
++    // Up to max_cnt keypoints where mask is 255, strongest first, each at least min_dist from the ones taken
++    // (cv::goodFeaturesToTrack's mask and minDistance, with SuperPoint's scores instead of the corner response)
++    std::vector<cv::Point2f> select(const cv::Mat &gray, const cv::Mat &mask, int max_cnt, int min_dist);
++
++    void warmUp(int rows, int cols);
++    double last_ms = 0.0; // the last detect(): resize + network + copies
++
++private:
++    Ort::Env env_;
++    std::unique_ptr<Ort::Session> session_;
++    Ort::MemoryInfo memory_info_;
++    std::vector<std::string> output_names_;
++    std::string input_name_;
++    int size_;
++    cv::Mat input_; // CV_32FC1, reused
++};
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/initial/initial_alignment.h b/VINS/VINS-Fusion/vins_estimator/src/initial/initial_alignment.h
+index 4a6631f..99a7011 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/initial/initial_alignment.h
++++ b/VINS/VINS-Fusion/vins_estimator/src/initial/initial_alignment.h
+@@ -14,7 +14,7 @@
+ #include <iostream>
+ #include "../factor/imu_factor.h"
+ #include "../utility/utility.h"
+-#include <ros/ros.h>
++#include "../utility/ros_compat.h" // ROS 2: was <ros/ros.h>
+ #include <map>
+ #include "../estimator/feature_manager.h"
+ 
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/initial/initial_ex_rotation.h b/VINS/VINS-Fusion/vins_estimator/src/initial/initial_ex_rotation.h
+index 7eba420..239e2f8 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/initial/initial_ex_rotation.h
++++ b/VINS/VINS-Fusion/vins_estimator/src/initial/initial_ex_rotation.h
+@@ -19,7 +19,7 @@ using namespace std;
+ 
+ #include <eigen3/Eigen/Dense>
+ using namespace Eigen;
+-#include <ros/console.h>
++#include "../utility/ros_compat.h" // ROS 2: was <ros/console.h>
+ 
+ /* This class help you to calibrate extrinsic rotation between imu and camera when your totally don't konw the extrinsic parameter */
+ class InitialEXRotation
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/initial/solve_5pts.h b/VINS/VINS-Fusion/vins_estimator/src/initial/solve_5pts.h
+index ee3f8d5..1bdacc7 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/initial/solve_5pts.h
++++ b/VINS/VINS-Fusion/vins_estimator/src/initial/solve_5pts.h
+@@ -19,7 +19,7 @@ using namespace std;
+ #include <eigen3/Eigen/Dense>
+ using namespace Eigen;
+ 
+-#include <ros/console.h>
++#include "../utility/ros_compat.h" // ROS 2: was <ros/console.h>
+ 
+ class MotionEstimator
+ {
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/let_image_main.cpp b/VINS/VINS-Fusion/vins_estimator/src/let_image_main.cpp
+new file mode 100644
+index 0000000..d07e81c
+--- /dev/null
++++ b/VINS/VINS-Fusion/vins_estimator/src/let_image_main.cpp
+@@ -0,0 +1,201 @@
++// letvins_ros2.patch: let_image_node, LET-NET2's output as camera images, for estimators that take images (stock
++// OpenVINS: vio_bringup's openvins_realsense.launch.py images:=let). For each input image topic it publishes
++// <output_prefix><topic>, same header (stamp, frame): LET-NET2's map (output):
++//   bgr   the 3-channel map itself, bgr8 (an estimator that takes mono8 gets cv_bridge's BGR2GRAY of it: gray)
++//   gray  cvtColor BGR2GRAY of the map, mono8 (the rest are mono8 too)
++//   mean  the mean of the three channels
++//   c0, c1, c2  one channel
++// Parameters: model, device (cuda|cpu), threads, input_topics, output_prefix, output, warmup_width/height (0: none),
++// image_reliable (the inputs' QoS), timing_path (per image: stamp, camera, inference and callback ms; "": none).
++// Logs a [timing] line every 2 s. One LET-NET2 session; the callbacks run one at a time (single-threaded executor).
++// ~/feature (bgr8): the 3-channel maps of all cameras side by side (input_topics order) once each has one for the same
++// stamp, as let_vins' ~/let_feature, for vio_bringup's live plot; only while someone subscribes to it.
++#include <cv_bridge/cv_bridge.h>
++#include <rclcpp/rclcpp.hpp>
++#include <sensor_msgs/msg/image.hpp>
++
++#include <algorithm>
++#include <chrono>
++#include <cstdio>
++#include <fstream>
++#include <map>
++#include <memory>
++#include <opencv2/imgproc.hpp>
++#include <string>
++#include <vector>
++
++#include "featureTracker/let_net.h"
++#include "utility/ros_compat.h"
++
++namespace
++{
++double ms_since(std::chrono::steady_clock::time_point t0)
++{
++    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
++}
++
++struct Stats
++{
++    int images = 0;
++    double net_ms = 0, net_max = 0, cb_ms = 0, cb_max = 0;
++};
++} // namespace
++
++class LetImageNode : public rclcpp::Node
++{
++public:
++    LetImageNode() : rclcpp::Node("let_image_node")
++    {
++        let_vins_logger_ref() = get_logger();
++        const std::string model = declare_parameter<std::string>("model", "");
++        const std::string device = declare_parameter<std::string>("device", "cuda");
++        const int threads = declare_parameter<int>("threads", 0);
++        const auto topics = declare_parameter<std::vector<std::string>>("input_topics", std::vector<std::string>{});
++        const std::string prefix = declare_parameter<std::string>("output_prefix", "/let_net");
++        output_ = declare_parameter<std::string>("output", "gray");
++        const int warm_w = declare_parameter<int>("warmup_width", 0);
++        const int warm_h = declare_parameter<int>("warmup_height", 0);
++        const bool reliable = declare_parameter<bool>("image_reliable", true);
++        const std::string timing_path = declare_parameter<std::string>("timing_path", "");
++        if (model.empty() || topics.empty() || prefix.empty())
++            throw std::runtime_error("let_image_node needs the parameters model, input_topics and output_prefix");
++        if (output_ != "bgr" && output_ != "gray" && output_ != "mean" && output_ != "c0" && output_ != "c1" &&
++            output_ != "c2")
++            throw std::runtime_error("output " + output_ + ": use bgr, gray, mean, c0, c1 or c2");
++
++        net_ = std::make_unique<LetNet>(model, device, threads);
++        if (warm_w > 0 && warm_h > 0)
++            net_->warmUp(warm_h, warm_w); // before subscribing: the first image doesn't pay for it
++        if (!timing_path.empty())
++        {
++            timing_.open(timing_path);
++            if (!timing_)
++                throw std::runtime_error("can't write " + timing_path);
++            timing_ << "# stamp camera net_ms callback_ms (let_image_node, output " << output_ << ")\n";
++        }
++
++        rclcpp::QoS in_qos{rclcpp::KeepLast(100)};
++        if (reliable)
++            in_qos.reliable();
++        else
++            in_qos.best_effort();
++        for (size_t i = 0; i < topics.size(); i++)
++        {
++            const std::string out = prefix + (topics[i].front() == '/' ? "" : "/") + topics[i];
++            auto pub = create_publisher<sensor_msgs::msg::Image>(out, rclcpp::QoS(10).reliable());
++            subs_.push_back(create_subscription<sensor_msgs::msg::Image>(
++                topics[i], in_qos, [this, i, pub](sensor_msgs::msg::Image::ConstSharedPtr msg) { callback(msg, i, pub); }));
++            names_.push_back(topics[i]);
++            RCLCPP_INFO(get_logger(), "%s -> %s (LET-NET2 map, %s)", topics[i].c_str(), out.c_str(),
++                        output_ == "bgr" ? "3 channels, bgr8" : (output_ + ", mono8").c_str());
++        }
++        stats_.resize(topics.size());
++        latest_.resize(topics.size());
++        latest_stamp_.assign(topics.size(), -1.0);
++        pub_feature_ = create_publisher<sensor_msgs::msg::Image>("~/feature", rclcpp::QoS(2));
++        report_ = std::chrono::steady_clock::now();
++    }
++
++private:
++    void callback(const sensor_msgs::msg::Image::ConstSharedPtr &msg, size_t cam,
++                  const rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr &pub)
++    {
++        const auto t0 = std::chrono::steady_clock::now();
++        cv_bridge::CvImageConstPtr in = cv_bridge::toCvShare(msg, "mono8");
++        const auto t1 = std::chrono::steady_clock::now();
++        const cv::Mat feature = net_->infer(in->image); // CV_8UC3
++        const double net_ms = ms_since(t1);
++        cv_bridge::CvImage out;
++        out.header = msg->header;
++        out.encoding = output_ == "bgr" ? "bgr8" : "mono8";
++        if (output_ == "bgr")
++            out.image = feature;
++        else if (output_ == "gray")
++            cv::cvtColor(feature, out.image, cv::COLOR_BGR2GRAY);
++        else if (output_ == "mean")
++            cv::transform(feature, out.image, cv::Matx13f(1.f / 3, 1.f / 3, 1.f / 3));
++        else
++            cv::extractChannel(feature, out.image, output_[1] - '0');
++        pub->publish(*out.toImageMsg());
++        publishFeature(msg->header, cam, feature);
++        const double cb_ms = ms_since(t0);
++
++        Stats &s = stats_[cam];
++        s.images++;
++        s.net_ms += net_ms;
++        s.net_max = std::max(s.net_max, net_ms);
++        s.cb_ms += cb_ms;
++        s.cb_max = std::max(s.cb_max, cb_ms);
++        if (timing_)
++            timing_ << std::fixed << rclcpp::Time(msg->header.stamp).seconds() << " " << cam << " " << net_ms << " " << cb_ms
++                    << "\n";
++        const double window = std::chrono::duration<double>(std::chrono::steady_clock::now() - report_).count();
++        if (window >= 2.0)
++        {
++            std::string line;
++            char buf[256];
++            for (size_t i = 0; i < stats_.size(); i++)
++            {
++                const Stats &c = stats_[i];
++                const int n = std::max(c.images, 1);
++                std::snprintf(buf, sizeof(buf), "%s%s: %d images (%.1f Hz), LET-NET2 %.1f ms/image (max %.1f), "
++                              "callback %.1f ms/image (max %.1f)", i ? "; " : "", names_[i].c_str(), c.images,
++                              c.images / window, c.net_ms / n, c.net_max, c.cb_ms / n, c.cb_max);
++                line += buf;
++            }
++            RCLCPP_INFO(get_logger(), "[timing] %s", line.c_str());
++            std::fill(stats_.begin(), stats_.end(), Stats{});
++            report_ = std::chrono::steady_clock::now();
++        }
++    }
++
++    // the maps side by side once every camera has one for this stamp; only while subscribed
++    void publishFeature(const std_msgs::msg::Header &header, size_t cam, const cv::Mat &feature)
++    {
++        if (pub_feature_->get_subscription_count() == 0)
++            return;
++        const double t = rclcpp::Time(header.stamp).seconds();
++        latest_[cam] = feature;
++        latest_stamp_[cam] = t;
++        for (double s : latest_stamp_)
++            if (s != t)
++                return;
++        cv_bridge::CvImage out;
++        out.header = header;
++        out.encoding = "bgr8";
++        if (latest_.size() == 1)
++            out.image = latest_[0];
++        else
++            cv::hconcat(latest_, out.image);
++        pub_feature_->publish(*out.toImageMsg());
++        std::fill(latest_stamp_.begin(), latest_stamp_.end(), -1.0);
++    }
++
++    std::unique_ptr<LetNet> net_;
++    rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_feature_;
++    std::vector<cv::Mat> latest_;
++    std::vector<double> latest_stamp_;
++    std::string output_;
++    std::vector<rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr> subs_;
++    std::vector<std::string> names_;
++    std::vector<Stats> stats_;
++    std::chrono::steady_clock::time_point report_;
++    std::ofstream timing_;
++};
++
++int main(int argc, char **argv)
++{
++    rclcpp::init(argc, argv);
++    int code = 0;
++    try
++    {
++        rclcpp::spin(std::make_shared<LetImageNode>());
++    }
++    catch (const std::exception &e)
++    {
++        RCLCPP_FATAL(rclcpp::get_logger("let_image_node"), "%s", e.what());
++        code = 1;
++    }
++    rclcpp::shutdown();
++    return code;
++}
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/let_vins_main.cpp b/VINS/VINS-Fusion/vins_estimator/src/let_vins_main.cpp
+new file mode 100644
+index 0000000..ff024f9
+--- /dev/null
++++ b/VINS/VINS-Fusion/vins_estimator/src/let_vins_main.cpp
+@@ -0,0 +1,348 @@
++/*******************************************************
++ * Copyright (C) 2019, Aerial Robotics Group, Hong Kong University of Science and Technology
++ *
++ * This file is part of VINS.
++ *
++ * Licensed under the GNU General Public License v3.0;
++ * you may not use this file except in compliance with the License.
++ *
++ * Author: Qin Tong (qintonguav@gmail.com)
++ *******************************************************/
++
++// ROS 2 (rclcpp) version of LET-NET2's VINS-Fusion node rosNodeTest.cpp (vio_bringup patch letvins_ros2.patch; the
++// same port as SuperVINS's supervins_ros2.patch, whose node this follows). The estimator, the buffering and the stereo
++// sync are as in the ROS 1 file; what changed is the ROS side, and LET-NET2 runs in ONNX Runtime:
++//   ros2 run let_vins let_vins_node <config.yaml> [--ros-args -p imu_reliable:=false -p image_reliable:=true]
++// The node is "let_vins_estimator", so its topics are /let_vins_estimator/odometry, /image_track, ...
++// The config's let_model, if relative, is taken relative to the LET-NET2 repository (LET_NET2_ROOT, from CMake).
++// QoS: the IMU is subscribed best effort (as OpenVINS does; it then takes a RealSense driver's best-effort IMU as well
++// as a bag's reliable one), the images reliable (a bag's, and a RealSense driver set to DEFAULT image QoS). The params
++// imu_reliable and image_reliable change that, e.g. image_reliable:=false for a camera that publishes best effort.
++
++#include <stdio.h>
++#include <queue>
++#include <map>
++#include <thread>
++#include <mutex>
++#include <cstdlib>
++#include <rclcpp/rclcpp.hpp>
++#include <cv_bridge/cv_bridge.h>
++#include <sensor_msgs/msg/image.hpp>
++#include <sensor_msgs/msg/imu.hpp>
++#include <sensor_msgs/msg/point_cloud.hpp>
++#include <sensor_msgs/image_encodings.hpp>
++#include <std_msgs/msg/bool.hpp>
++#include <opencv2/opencv.hpp>
++#include "estimator/estimator.h"
++#include "estimator/parameters.h"
++#include "utility/visualization.h"
++
++Estimator estimator;
++//数据缓存队列，先进先出
++queue<sensor_msgs::msg::Imu::ConstSharedPtr> imu_buf;
++queue<sensor_msgs::msg::PointCloud::ConstSharedPtr> feature_buf;
++queue<sensor_msgs::msg::Image::ConstSharedPtr> img0_buf;
++queue<sensor_msgs::msg::Image::ConstSharedPtr> img1_buf;
++//缓冲锁
++std::mutex m_buf;
++
++
++/// @brief 左目图像回调函数
++/// @param img_msg
++void img0_callback(const sensor_msgs::msg::Image::ConstSharedPtr img_msg)
++{
++    m_buf.lock();
++    img0_buf.push(img_msg);
++    m_buf.unlock();
++}
++
++//右目图像回调函数，同左目类似
++void img1_callback(const sensor_msgs::msg::Image::ConstSharedPtr img_msg)
++{
++    m_buf.lock();
++    img1_buf.push(img_msg);
++    m_buf.unlock();
++}
++
++//将ROS图像消息格式转化为OpenCV格式 cv::Mat
++cv::Mat getImageFromMsg(const sensor_msgs::msg::Image::ConstSharedPtr &img_msg)
++{
++    cv_bridge::CvImageConstPtr ptr;
++    if (img_msg->encoding == "8UC1")
++    {
++        sensor_msgs::msg::Image img;
++        img.header = img_msg->header;
++        img.height = img_msg->height;
++        img.width = img_msg->width;
++        img.is_bigendian = img_msg->is_bigendian;
++        img.step = img_msg->step;
++        img.data = img_msg->data;
++        img.encoding = "mono8";
++        ptr = cv_bridge::toCvCopy(img, sensor_msgs::image_encodings::MONO8);
++    }
++    else if (img_msg->encoding == "bgr8") // letvins_ros2.patch: let_image_node's 3-channel LET-NET2 map, kept as it is
++        ptr = cv_bridge::toCvCopy(img_msg, sensor_msgs::image_encodings::BGR8);
++    else
++        ptr = cv_bridge::toCvCopy(img_msg, sensor_msgs::image_encodings::MONO8);
++
++    cv::Mat img = ptr->image.clone();
++    return img;
++}
++
++// extract images with same timestamp from two topics
++// Synchronize the left and right images (0.003 s tolerance) and input the synchronized images into the estimator
++void sync_process()
++{
++    while (rclcpp::ok())
++    {
++        if(STEREO)
++        {
++            cv::Mat image0, image1;
++            std_msgs::msg::Header header;
++            double time = 0;
++            m_buf.lock();
++            if (!img0_buf.empty() && !img1_buf.empty())
++            {
++                // The oldest left and right image timestamps in the buffers
++                double time0 = toSec(img0_buf.front()->header.stamp);
++                double time1 = toSec(img1_buf.front()->header.stamp);
++
++                // 0.003s sync tolerance
++                if(time0 < time1 - 0.003)
++                {
++                    img0_buf.pop();
++                    printf("throw img0\n");
++                }
++                else if(time0 > time1 + 0.003)
++                {
++                    img1_buf.pop();
++                    printf("throw img1\n");
++                }
++                else
++                {
++                    time = toSec(img0_buf.front()->header.stamp);
++                    header = img0_buf.front()->header;
++                    image0 = getImageFromMsg(img0_buf.front());
++                    img0_buf.pop();
++                    image1 = getImageFromMsg(img1_buf.front());
++                    img1_buf.pop();
++                }
++            }
++            m_buf.unlock();
++            if(!image0.empty())
++                estimator.inputImage(time, image0, image1);
++        }
++        else
++        {
++            cv::Mat image;
++            std_msgs::msg::Header header;
++            double time = 0;
++            m_buf.lock();
++            if(!img0_buf.empty())
++            {
++                time = toSec(img0_buf.front()->header.stamp);
++                header = img0_buf.front()->header;
++                image = getImageFromMsg(img0_buf.front());
++                img0_buf.pop();
++            }
++            m_buf.unlock();
++            if(!image.empty())
++                estimator.inputImage(time, image);
++        }
++
++        std::chrono::milliseconds dura(2);
++        std::this_thread::sleep_for(dura);
++    }
++}
++
++//IMU回调函数,imu_buf没用，直接把IMU数据往estimator里输入
++void imu_callback(const sensor_msgs::msg::Imu::ConstSharedPtr imu_msg)
++{
++    double t = toSec(imu_msg->header.stamp);
++    double dx = imu_msg->linear_acceleration.x;
++    double dy = imu_msg->linear_acceleration.y;
++    double dz = imu_msg->linear_acceleration.z;
++    double rx = imu_msg->angular_velocity.x;
++    double ry = imu_msg->angular_velocity.y;
++    double rz = imu_msg->angular_velocity.z;
++    Vector3d acc(dx, dy, dz);
++    Vector3d gyr(rx, ry, rz);
++    estimator.inputIMU(t, acc, gyr);
++    return;
++}
++
++//特征回调函数，在接收到新的特征时调用,这个函数在VINS-Mono中使用，在VINS-Fusion中feature_tracker内置在了estimator中
++void feature_callback(const sensor_msgs::msg::PointCloud::ConstSharedPtr feature_msg)
++{
++    map<int, vector<pair<int, Eigen::Matrix<double, 7, 1>>>> featureFrame;
++    for (unsigned int i = 0; i < feature_msg->points.size(); i++)
++    {
++        int feature_id = feature_msg->channels[0].values[i];
++        int camera_id = feature_msg->channels[1].values[i];
++        double x = feature_msg->points[i].x;
++        double y = feature_msg->points[i].y;
++        double z = feature_msg->points[i].z;
++        double p_u = feature_msg->channels[2].values[i];
++        double p_v = feature_msg->channels[3].values[i];
++        double velocity_x = feature_msg->channels[4].values[i];
++        double velocity_y = feature_msg->channels[5].values[i];
++        if(feature_msg->channels.size() > 5)
++        {
++            double gx = feature_msg->channels[6].values[i];
++            double gy = feature_msg->channels[7].values[i];
++            double gz = feature_msg->channels[8].values[i];
++            pts_gt[feature_id] = Eigen::Vector3d(gx, gy, gz);
++        }
++        ROS_ASSERT(z == 1);
++        Eigen::Matrix<double, 7, 1> xyz_uv_velocity;
++        xyz_uv_velocity << x, y, z, p_u, p_v, velocity_x, velocity_y;
++        featureFrame[feature_id].emplace_back(camera_id,  xyz_uv_velocity);
++    }
++    double t = toSec(feature_msg->header.stamp);
++    estimator.inputFeature(t, featureFrame);
++    return;
++}
++
++void restart_callback(const std_msgs::msg::Bool::ConstSharedPtr restart_msg)
++{
++    if (restart_msg->data == true)
++    {
++        ROS_WARN("restart the estimator!");
++        estimator.clearState();
++        estimator.setParameter();
++    }
++    return;
++}
++
++void imu_switch_callback(const std_msgs::msg::Bool::ConstSharedPtr switch_msg)
++{
++    if (switch_msg->data == true)
++        estimator.changeSensorType(1, STEREO);
++    else
++        estimator.changeSensorType(0, STEREO);
++    return;
++}
++
++void cam_switch_callback(const std_msgs::msg::Bool::ConstSharedPtr switch_msg)
++{
++    if (switch_msg->data == true)
++        estimator.changeSensorType(USE_IMU, 1);
++    else
++        estimator.changeSensorType(USE_IMU, 0);
++    return;
++}
++
++static rclcpp::QoS subscription_qos(size_t depth, bool reliable)
++{
++    rclcpp::QoS qos{rclcpp::KeepLast(depth)};
++    if (reliable)
++        qos.reliable();
++    else
++        qos.best_effort();
++    return qos;
++}
++
++int main(int argc, char **argv)
++{
++    rclcpp::init(argc, argv);
++    // The config file is the one non-ROS argument (ROS 1: argv[1])
++    std::vector<std::string> args = rclcpp::remove_ros_arguments(argc, argv);
++    if (args.size() != 2)
++    {
++        printf("please input: ros2 run let_vins let_vins_node [config file]\n"
++               "for example: ros2 run let_vins let_vins_node "
++               "/root/data/sim/results/orchard_2026-11-26-14-32-51_letvins_stereo_vins.yaml\n");
++        rclcpp::shutdown();
++        return 1;
++    }
++    auto node = rclcpp::Node::make_shared("let_vins_estimator");
++    let_vins_logger_ref() = node->get_logger(); // letvins_ros2.patch: logs under the node's name (launch may rename it)
++    const bool imu_reliable = node->declare_parameter<bool>("imu_reliable", false);
++    const bool image_reliable = node->declare_parameter<bool>("image_reliable", true);
++
++    string config_file = args[1];
++    printf("config_file: %s\n", config_file.c_str());
++
++    //读取参数，包括相机参数、IMU参数、特征参数等等，读入到parameters.cpp这个文件里的变量里
++    // parameters, including camera parameters, imu parameters, feature parameters, etc., into variables in the file parameters.cpp
++    readParameters(config_file);
++
++    // letvins_ros2.patch: the LET-NET2 model, relative to the repository unless absolute; loaded (and run once at the
++    // image size) before subscribing, so the bag, which the launch files play once this node has subscribed, starts after
++    if (FLOW_TYPE == LET_FLOW || DETECT_ON_LET)
++    {
++        if (LET_MODEL_PATH.rfind("/", 0) != 0)
++            LET_MODEL_PATH = std::string(LET_NET2_ROOT) + "/" + LET_MODEL_PATH;
++        if (FILE *f = fopen(LET_MODEL_PATH.c_str(), "rb"))
++            fclose(f);
++        else
++        {
++            ROS_ERROR("let_model %s not found. Export it with vio_bringup's export_letnet2_onnx.py (see "
++                      "letvins_realsense.launch.py)", LET_MODEL_PATH.c_str());
++            rclcpp::shutdown();
++            return 1;
++        }
++    }
++    if (DETECTOR == SUPERPOINT_DETECTOR)
++    {
++        if (FILE *f = fopen(SUPERPOINT_MODEL.c_str(), "rb"))
++            fclose(f);
++        else
++        {
++            ROS_ERROR("superpoint_model %s not found (SuperVINS's supervins_estimator/weights_dpl/superpoint.onnx)",
++                      SUPERPOINT_MODEL.c_str());
++            rclcpp::shutdown();
++            return 1;
++        }
++    }
++    estimator.featureTracker.load_model();
++
++    //给estimator设置参数，因为一些参数可能被优化，所以可能会重置参数，注意，如果开启了多线程模式，在setParameter()中就已经将状态估计函数放入一个独立线程运行了
++    //Set parameters for the estimator. If multi-thread mode is on, setParameter() starts the state estimation in its own thread.
++    estimator.setParameter();
++
++#ifdef EIGEN_DONT_PARALLELIZE
++    ROS_DEBUG("EIGEN_DONT_PARALLELIZE");
++#endif
++
++    ROS_WARN("waiting for image and imu...");
++
++    registerPub(node);
++    // Receiver that subscribes to imu topics: each IMU message goes to the estimator
++    rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr sub_imu;
++    if(USE_IMU)
++        sub_imu = node->create_subscription<sensor_msgs::msg::Imu>(IMU_TOPIC, subscription_qos(2000, imu_reliable),
++                                                                   imu_callback);
++    auto sub_feature = node->create_subscription<sensor_msgs::msg::PointCloud>("/feature_tracker/feature",
++                                                                               rclcpp::QoS(2000), feature_callback);
++    auto sub_img0 = node->create_subscription<sensor_msgs::msg::Image>(IMAGE0_TOPIC,
++                                                                       subscription_qos(100, image_reliable),
++                                                                       img0_callback);
++    rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr sub_img1;
++    if(STEREO)
++        sub_img1 = node->create_subscription<sensor_msgs::msg::Image>(IMAGE1_TOPIC,
++                                                                      subscription_qos(100, image_reliable),
++                                                                      img1_callback);
++    // Receive system restart, imu switching, image switching signals
++    auto sub_restart = node->create_subscription<std_msgs::msg::Bool>("/vins_restart", rclcpp::QoS(100), restart_callback);
++    auto sub_imu_switch = node->create_subscription<std_msgs::msg::Bool>("/vins_imu_switch", rclcpp::QoS(100),
++                                                                         imu_switch_callback);
++    auto sub_cam_switch = node->create_subscription<std_msgs::msg::Bool>("/vins_cam_switch", rclcpp::QoS(100),
++                                                                         cam_switch_callback);
++    ROS_INFO("subscribed: IMU %s (%s), images %s%s%s (%s)", IMU_TOPIC.c_str(), imu_reliable ? "reliable" : "best effort",
++             IMAGE0_TOPIC.c_str(), STEREO ? ", " : "", STEREO ? IMAGE1_TOPIC.c_str() : "",
++             image_reliable ? "reliable" : "best effort");
++
++    //同步处理
++    //Synchronization
++    std::thread sync_thread{sync_process};
++    rclcpp::spin(node);
++
++    // Ctrl-C or the launch's shutdown. The estimator's process thread loops forever and its destructor joins it, so a
++    // normal return would hang (ROS 1's roslaunch ended it with SIGTERM/SIGKILL). The timing file is flushed per
++    // line and the result files are closed after each write, so leave without destructors.
++    rclcpp::shutdown();
++    fflush(stdout);
++    fflush(stderr);
++    std::_Exit(0);
++}
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/utility/CameraPoseVisualization.cpp b/VINS/VINS-Fusion/vins_estimator/src/utility/CameraPoseVisualization.cpp
+index 16fd1b7..aa2b02d 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/utility/CameraPoseVisualization.cpp
++++ b/VINS/VINS-Fusion/vins_estimator/src/utility/CameraPoseVisualization.cpp
+@@ -18,7 +18,7 @@ const Eigen::Vector3d CameraPoseVisualization::lt1 = Eigen::Vector3d(-0.7, -0.2,
+ const Eigen::Vector3d CameraPoseVisualization::lt2 = Eigen::Vector3d(-1.0, -0.2, 1.0);
+ const Eigen::Vector3d CameraPoseVisualization::oc = Eigen::Vector3d(0.0, 0.0, 0.0);
+ 
+-void Eigen2Point(const Eigen::Vector3d& v, geometry_msgs::Point& p) {
++void Eigen2Point(const Eigen::Vector3d& v, geometry_msgs::msg::Point& p) {
+     p.x = v.x();
+     p.y = v.y();
+     p.z = v.z();
+@@ -57,18 +57,18 @@ void CameraPoseVisualization::setLineWidth(double width) {
+     m_line_width = width;
+ }
+ void CameraPoseVisualization::add_edge(const Eigen::Vector3d& p0, const Eigen::Vector3d& p1){
+-    visualization_msgs::Marker marker;
++    visualization_msgs::msg::Marker marker;
+ 
+     marker.ns = m_marker_ns;
+     marker.id = m_markers.size() + 1;
+-    marker.type = visualization_msgs::Marker::LINE_LIST;
+-    marker.action = visualization_msgs::Marker::ADD;
++    marker.type = visualization_msgs::msg::Marker::LINE_LIST;
++    marker.action = visualization_msgs::msg::Marker::ADD;
+     marker.scale.x = 0.005;
+ 
+     marker.color.g = 1.0f;
+     marker.color.a = 1.0;
+ 
+-    geometry_msgs::Point point0, point1;
++    geometry_msgs::msg::Point point0, point1;
+ 
+     Eigen2Point(p0, point0);
+     Eigen2Point(p1, point1);
+@@ -80,12 +80,12 @@ void CameraPoseVisualization::add_edge(const Eigen::Vector3d& p0, const Eigen::V
+ }
+ 
+ void CameraPoseVisualization::add_loopedge(const Eigen::Vector3d& p0, const Eigen::Vector3d& p1){
+-    visualization_msgs::Marker marker;
++    visualization_msgs::msg::Marker marker;
+ 
+     marker.ns = m_marker_ns;
+     marker.id = m_markers.size() + 1;
+-    marker.type = visualization_msgs::Marker::LINE_LIST;
+-    marker.action = visualization_msgs::Marker::ADD;
++    marker.type = visualization_msgs::msg::Marker::LINE_LIST;
++    marker.action = visualization_msgs::msg::Marker::ADD;
+     marker.scale.x = 0.04;
+     //marker.scale.x = 0.3;
+ 
+@@ -93,7 +93,7 @@ void CameraPoseVisualization::add_loopedge(const Eigen::Vector3d& p0, const Eige
+     marker.color.b = 1.0f;
+     marker.color.a = 1.0;
+ 
+-    geometry_msgs::Point point0, point1;
++    geometry_msgs::msg::Point point0, point1;
+ 
+     Eigen2Point(p0, point0);
+     Eigen2Point(p1, point1);
+@@ -106,12 +106,12 @@ void CameraPoseVisualization::add_loopedge(const Eigen::Vector3d& p0, const Eige
+ 
+ 
+ void CameraPoseVisualization::add_pose(const Eigen::Vector3d& p, const Eigen::Quaterniond& q) {
+-    visualization_msgs::Marker marker;
++    visualization_msgs::msg::Marker marker;
+ 
+     marker.ns = m_marker_ns;
+     marker.id = m_markers.size() + 1;
+-    marker.type = visualization_msgs::Marker::LINE_STRIP;
+-    marker.action = visualization_msgs::Marker::ADD;
++    marker.type = visualization_msgs::msg::Marker::LINE_STRIP;
++    marker.action = visualization_msgs::msg::Marker::ADD;
+     marker.scale.x = m_line_width;
+ 
+     marker.pose.position.x = 0.0;
+@@ -123,7 +123,7 @@ void CameraPoseVisualization::add_pose(const Eigen::Vector3d& p, const Eigen::Qu
+     marker.pose.orientation.z = 0.0;
+ 
+ 
+-    geometry_msgs::Point pt_lt, pt_lb, pt_rt, pt_rb, pt_oc, pt_lt0, pt_lt1, pt_lt2;
++    geometry_msgs::msg::Point pt_lt, pt_lb, pt_rt, pt_rb, pt_oc, pt_lt0, pt_lt1, pt_lt2;
+ 
+     Eigen2Point(q * (m_scale *imlt) + p, pt_lt);
+     Eigen2Point(q * (m_scale *imlb) + p, pt_lb);
+@@ -195,13 +195,13 @@ void CameraPoseVisualization::reset() {
+ 	m_markers.clear();
+ }
+ 
+-void CameraPoseVisualization::publish_by( ros::Publisher &pub, const std_msgs::Header &header ) {
+-	visualization_msgs::MarkerArray markerArray_msg;
++void CameraPoseVisualization::publish_by( const rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr &pub, const std_msgs::msg::Header &header ) {
++	visualization_msgs::msg::MarkerArray markerArray_msg;
+ 	
+ 	for(auto& marker : m_markers) {
+ 		marker.header = header;
+ 		markerArray_msg.markers.push_back(marker);
+ 	}
+ 
+-	pub.publish(markerArray_msg);
++	pub->publish(markerArray_msg);
+ }
+\ No newline at end of file
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/utility/CameraPoseVisualization.h b/VINS/VINS-Fusion/vins_estimator/src/utility/CameraPoseVisualization.h
+index 8339f18..365eaea 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/utility/CameraPoseVisualization.h
++++ b/VINS/VINS-Fusion/vins_estimator/src/utility/CameraPoseVisualization.h
+@@ -9,10 +9,13 @@
+ 
+ #pragma once
+ 
+-#include <ros/ros.h>
+-#include <std_msgs/ColorRGBA.h>
+-#include <visualization_msgs/Marker.h>
+-#include <visualization_msgs/MarkerArray.h>
++// ROS 2 (letvins_ros2.patch): rclcpp publisher and ROS 2 message headers
++#include <rclcpp/rclcpp.hpp>
++#include <std_msgs/msg/color_rgba.hpp>
++#include <std_msgs/msg/header.hpp>
++#include <geometry_msgs/msg/point.hpp>
++#include <visualization_msgs/msg/marker.hpp>
++#include <visualization_msgs/msg/marker_array.hpp>
+ #include <Eigen/Dense>
+ #include <Eigen/Geometry>
+ 
+@@ -30,13 +33,13 @@ public:
+ 	void add_pose(const Eigen::Vector3d& p, const Eigen::Quaterniond& q);
+ 	void reset();
+ 
+-	void publish_by(ros::Publisher& pub, const std_msgs::Header& header);
++	void publish_by(const rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr& pub, const std_msgs::msg::Header& header);
+ 	void add_edge(const Eigen::Vector3d& p0, const Eigen::Vector3d& p1);
+ 	void add_loopedge(const Eigen::Vector3d& p0, const Eigen::Vector3d& p1);
+ private:
+-	std::vector<visualization_msgs::Marker> m_markers;
+-	std_msgs::ColorRGBA m_image_boundary_color;
+-	std_msgs::ColorRGBA m_optical_center_connector_color;
++	std::vector<visualization_msgs::msg::Marker> m_markers;
++	std_msgs::msg::ColorRGBA m_image_boundary_color;
++	std_msgs::msg::ColorRGBA m_optical_center_connector_color;
+ 	double m_scale;
+ 	double m_line_width;
+ 
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/utility/ros_compat.h b/VINS/VINS-Fusion/vins_estimator/src/utility/ros_compat.h
+new file mode 100644
+index 0000000..f76b2e7
+--- /dev/null
++++ b/VINS/VINS-Fusion/vins_estimator/src/utility/ros_compat.h
+@@ -0,0 +1,77 @@
++// vio_bringup patch letvins_ros2.patch (as supervins_ros2.patch): ROS 2 (rclcpp) versions of the ROS 1 logging and assert macros the
++// estimator uses, so its algorithm files stay as they were (only their #include <ros/...> lines change), plus the
++// stamp conversions that ros::Time did. All logs go to the node's logger (let_vins_logger).
++#pragma once
++
++#include <cstdlib>
++#include <cmath>
++#include <rclcpp/rclcpp.hpp>
++#include <builtin_interfaces/msg/time.hpp>
++
++// The node's logger once main has set it (let_vins_logger_ref() = node->get_logger()), so two estimators started
++// under different names (e.g. let_vins_estimator, let_vins_mono) log under their own names
++inline rclcpp::Logger &let_vins_logger_ref()
++{
++    static rclcpp::Logger logger = rclcpp::get_logger("let_vins_estimator");
++    return logger;
++}
++inline rclcpp::Logger let_vins_logger() { return let_vins_logger_ref(); }
++
++#define ROS_DEBUG(...) RCLCPP_DEBUG(let_vins_logger(), __VA_ARGS__)
++#define ROS_INFO(...) RCLCPP_INFO(let_vins_logger(), __VA_ARGS__)
++#define ROS_WARN(...) RCLCPP_WARN(let_vins_logger(), __VA_ARGS__)
++#define ROS_ERROR(...) RCLCPP_ERROR(let_vins_logger(), __VA_ARGS__)
++#define ROS_DEBUG_STREAM(args) RCLCPP_DEBUG_STREAM(let_vins_logger(), args)
++#define ROS_INFO_STREAM(args) RCLCPP_INFO_STREAM(let_vins_logger(), args)
++#define ROS_WARN_STREAM(args) RCLCPP_WARN_STREAM(let_vins_logger(), args)
++#define ROS_ERROR_STREAM(args) RCLCPP_ERROR_STREAM(let_vins_logger(), args)
++
++// As ROS 1 with asserts on (the CMake builds without NDEBUG): log where, then abort
++#define ROS_BREAK()                                                                       \
++    do                                                                                    \
++    {                                                                                     \
++        RCLCPP_FATAL(let_vins_logger(), "BREAK in %s, %s:%d", __func__, __FILE__, __LINE__); \
++        std::abort();                                                                     \
++    } while (0)
++#define ROS_ASSERT(cond)                                                                       \
++    do                                                                                         \
++    {                                                                                          \
++        if (!(cond))                                                                           \
++        {                                                                                      \
++            RCLCPP_FATAL(let_vins_logger(), "ASSERTION FAILED (%s) in %s, %s:%d", #cond, __func__, \
++                         __FILE__, __LINE__);                                                  \
++            std::abort();                                                                      \
++        }                                                                                      \
++    } while (0)
++#define ROS_ASSERT_MSG(cond, ...)                                                              \
++    do                                                                                         \
++    {                                                                                          \
++        if (!(cond))                                                                           \
++        {                                                                                      \
++            RCLCPP_FATAL(let_vins_logger(), "ASSERTION FAILED (%s) in %s, %s:%d", #cond, __func__, \
++                         __FILE__, __LINE__);                                                  \
++            RCLCPP_FATAL(let_vins_logger(), __VA_ARGS__);                                     \
++            std::abort();                                                                      \
++        }                                                                                      \
++    } while (0)
++
++// ros::Time(t) and stamp.toSec(): seconds as a double <-> a message stamp
++inline builtin_interfaces::msg::Time toRosTime(double t)
++{
++    builtin_interfaces::msg::Time stamp;
++    double sec = std::floor(t);
++    int64_t nsec = static_cast<int64_t>(std::llround((t - sec) * 1e9));
++    if (nsec >= 1000000000) // rounding up to the next second
++    {
++        sec += 1.0;
++        nsec -= 1000000000;
++    }
++    stamp.sec = static_cast<int32_t>(sec);
++    stamp.nanosec = static_cast<uint32_t>(nsec);
++    return stamp;
++}
++
++inline double toSec(const builtin_interfaces::msg::Time &stamp)
++{
++    return static_cast<double>(stamp.sec) + 1e-9 * static_cast<double>(stamp.nanosec);
++}
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/utility/visualization.cpp b/VINS/VINS-Fusion/vins_estimator/src/utility/visualization.cpp
+index 7e04838..7d2f9ac 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/utility/visualization.cpp
++++ b/VINS/VINS-Fusion/vins_estimator/src/utility/visualization.cpp
+@@ -1,29 +1,31 @@
+ /*******************************************************
+  * Copyright (C) 2019, Aerial Robotics Group, Hong Kong University of Science and Technology
+- * 
++ *
+  * This file is part of VINS.
+- * 
++ *
+  * Licensed under the GNU General Public License v3.0;
+  * you may not use this file except in compliance with the License.
+  *******************************************************/
+ 
+ #include "visualization.h"
+ 
+-using namespace ros;
+ using namespace Eigen;
+-ros::Publisher pub_odometry, pub_latest_odometry;
+-ros::Publisher pub_path;
+-ros::Publisher pub_point_cloud, pub_margin_cloud;
+-ros::Publisher pub_key_poses;
+-ros::Publisher pub_camera_pose;
+-ros::Publisher pub_camera_pose_visual;
+-nav_msgs::Path path;
+-
+-ros::Publisher pub_keyframe_pose;
+-ros::Publisher pub_keyframe_point;
+-ros::Publisher pub_extrinsic;
+-
+-ros::Publisher pub_image_track;
++// ROS 2 (letvins_ros2.patch, as SuperVINS's supervins_ros2.patch): rclcpp publishers on the node registerPub gets, same topics and queue sizes as ROS 1
++rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pub_odometry, pub_latest_odometry;
++rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pub_path;
++rclcpp::Publisher<sensor_msgs::msg::PointCloud>::SharedPtr pub_point_cloud, pub_margin_cloud;
++rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr pub_key_poses;
++rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pub_camera_pose;
++rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr pub_camera_pose_visual;
++nav_msgs::msg::Path path;
++
++rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pub_keyframe_pose;
++rclcpp::Publisher<sensor_msgs::msg::PointCloud>::SharedPtr pub_keyframe_point;
++rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pub_extrinsic;
++
++rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_image_track;
++rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_let_feature; // letvins_ros2.patch
++std::shared_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster; // ROS 1: a static tf::TransformBroadcaster in pubTF
+ 
+ CameraPoseVisualization cameraposevisual(1, 0, 0, 1);
+ static double sum_of_path = 0;
+@@ -31,20 +33,22 @@ static Vector3d last_path(0.0, 0.0, 0.0);
+ 
+ size_t pub_counter = 0;
+ 
+-void registerPub(ros::NodeHandle &n)
++void registerPub(const rclcpp::Node::SharedPtr &node)
+ {
+-    pub_latest_odometry = n.advertise<nav_msgs::Odometry>("imu_propagate", 1000);
+-    pub_path = n.advertise<nav_msgs::Path>("path", 1000);
+-    pub_odometry = n.advertise<nav_msgs::Odometry>("odometry", 1000);
+-    pub_point_cloud = n.advertise<sensor_msgs::PointCloud>("point_cloud", 1000);
+-    pub_margin_cloud = n.advertise<sensor_msgs::PointCloud>("margin_cloud", 1000);
+-    pub_key_poses = n.advertise<visualization_msgs::Marker>("key_poses", 1000);
+-    pub_camera_pose = n.advertise<nav_msgs::Odometry>("camera_pose", 1000);
+-    pub_camera_pose_visual = n.advertise<visualization_msgs::MarkerArray>("camera_pose_visual", 1000);
+-    pub_keyframe_pose = n.advertise<nav_msgs::Odometry>("keyframe_pose", 1000);
+-    pub_keyframe_point = n.advertise<sensor_msgs::PointCloud>("keyframe_point", 1000);
+-    pub_extrinsic = n.advertise<nav_msgs::Odometry>("extrinsic", 1000);
+-    pub_image_track = n.advertise<sensor_msgs::Image>("image_track", 1000);
++    pub_latest_odometry = node->create_publisher<nav_msgs::msg::Odometry>("~/imu_propagate", 1000);
++    pub_path = node->create_publisher<nav_msgs::msg::Path>("~/path", 1000);
++    pub_odometry = node->create_publisher<nav_msgs::msg::Odometry>("~/odometry", 1000);
++    pub_point_cloud = node->create_publisher<sensor_msgs::msg::PointCloud>("~/point_cloud", 1000);
++    pub_margin_cloud = node->create_publisher<sensor_msgs::msg::PointCloud>("~/margin_cloud", 1000);
++    pub_key_poses = node->create_publisher<visualization_msgs::msg::Marker>("~/key_poses", 1000);
++    pub_camera_pose = node->create_publisher<nav_msgs::msg::Odometry>("~/camera_pose", 1000);
++    pub_camera_pose_visual = node->create_publisher<visualization_msgs::msg::MarkerArray>("~/camera_pose_visual", 1000);
++    pub_keyframe_pose = node->create_publisher<nav_msgs::msg::Odometry>("~/keyframe_pose", 1000);
++    pub_keyframe_point = node->create_publisher<sensor_msgs::msg::PointCloud>("~/keyframe_point", 1000);
++    pub_extrinsic = node->create_publisher<nav_msgs::msg::Odometry>("~/extrinsic", 1000);
++    pub_image_track = node->create_publisher<sensor_msgs::msg::Image>("~/image_track", 1000);
++    pub_let_feature = node->create_publisher<sensor_msgs::msg::Image>("~/let_feature", 10);
++    tf_broadcaster = std::make_shared<tf2_ros::TransformBroadcaster>(node);
+ 
+     cameraposevisual.setScale(0.1);
+     cameraposevisual.setLineWidth(0.01);
+@@ -52,8 +56,8 @@ void registerPub(ros::NodeHandle &n)
+ 
+ void pubLatestOdometry(const Eigen::Vector3d &P, const Eigen::Quaterniond &Q, const Eigen::Vector3d &V, double t)
+ {
+-    nav_msgs::Odometry odometry;
+-    odometry.header.stamp = ros::Time(t);
++    nav_msgs::msg::Odometry odometry;
++    odometry.header.stamp = toRosTime(t);
+     odometry.header.frame_id = "world";
+     odometry.pose.pose.position.x = P.x();
+     odometry.pose.pose.position.y = P.y();
+@@ -65,24 +69,40 @@ void pubLatestOdometry(const Eigen::Vector3d &P, const Eigen::Quaterniond &Q, co
+     odometry.twist.twist.linear.x = V.x();
+     odometry.twist.twist.linear.y = V.y();
+     odometry.twist.twist.linear.z = V.z();
+-    pub_latest_odometry.publish(odometry);
++    pub_latest_odometry->publish(odometry);
+ }
+ 
+ void pubTrackImage(const cv::Mat &imgTrack, const double t)
+ {
+-    std_msgs::Header header;
++    std_msgs::msg::Header header;
+     header.frame_id = "world";
+-    header.stamp = ros::Time(t);
+-    sensor_msgs::ImagePtr imgTrackMsg = cv_bridge::CvImage(header, "bgr8", imgTrack).toImageMsg();
+-    pub_image_track.publish(imgTrackMsg);
++    header.stamp = toRosTime(t);
++    sensor_msgs::msg::Image::SharedPtr imgTrackMsg = cv_bridge::CvImage(header, "bgr8", imgTrack).toImageMsg();
++    pub_image_track->publish(*imgTrackMsg);
++}
++
++// letvins_ros2.patch: LET-NET2's output map(s) (CV_8UC3; stereo: left | right), as bgr8. The channels are the network's
++// 1..3 in order, so the colours are those of vio_bringup's letnet_view.py
++bool letFeatureWanted()
++{
++    return pub_let_feature && pub_let_feature->get_subscription_count() > 0;
+ }
+ 
++void pubLetFeature(const cv::Mat &feature, const double t)
++{
++    if (feature.empty() || feature.type() != CV_8UC3)
++        return;
++    std_msgs::msg::Header header;
++    header.frame_id = "world";
++    header.stamp = toRosTime(t);
++    pub_let_feature->publish(*cv_bridge::CvImage(header, "bgr8", feature).toImageMsg());
++}
+ 
+ void printStatistics(const Estimator &estimator, double t)
+ {
+     if (estimator.solver_flag != Estimator::SolverFlag::NON_LINEAR)
+         return;
+-    //printf("position: %f, %f, %f\r", estimator.Ps[WINDOW_SIZE].x(), estimator.Ps[WINDOW_SIZE].y(), estimator.Ps[WINDOW_SIZE].z());
++    // printf("position: %f, %f, %f\r", estimator.Ps[WINDOW_SIZE].x(), estimator.Ps[WINDOW_SIZE].y(), estimator.Ps[WINDOW_SIZE].z());
+     ROS_DEBUG_STREAM("position: " << estimator.Ps[WINDOW_SIZE].transpose());
+     ROS_DEBUG_STREAM("orientation: " << estimator.Vs[WINDOW_SIZE].transpose());
+     if (ESTIMATE_EXTRINSIC)
+@@ -90,7 +110,7 @@ void printStatistics(const Estimator &estimator, double t)
+         cv::FileStorage fs(EX_CALIB_RESULT_PATH, cv::FileStorage::WRITE);
+         for (int i = 0; i < NUM_OF_CAM; i++)
+         {
+-            //ROS_DEBUG("calibration result for camera %d", i);
++            // ROS_DEBUG("calibration result for camera %d", i);
+             ROS_DEBUG_STREAM("extirnsic tic: " << estimator.tic[i].transpose());
+             ROS_DEBUG_STREAM("extrinsic ric: " << Utility::R2ypr(estimator.ric[i]).transpose());
+ 
+@@ -99,10 +119,10 @@ void printStatistics(const Estimator &estimator, double t)
+             eigen_T.block<3, 1>(0, 3) = estimator.tic[i];
+             cv::Mat cv_T;
+             cv::eigen2cv(eigen_T, cv_T);
+-            if(i == 0)
+-                fs << "body_T_cam0" << cv_T ;
++            if (i == 0)
++                fs << "body_T_cam0" << cv_T;
+             else
+-                fs << "body_T_cam1" << cv_T ;
++                fs << "body_T_cam1" << cv_T;
+         }
+         fs.release();
+     }
+@@ -121,11 +141,11 @@ void printStatistics(const Estimator &estimator, double t)
+         ROS_INFO("td %f", estimator.td);
+ }
+ 
+-void pubOdometry(const Estimator &estimator, const std_msgs::Header &header)
++void pubOdometry(const Estimator &estimator, const std_msgs::msg::Header &header)
+ {
+     if (estimator.solver_flag == Estimator::SolverFlag::NON_LINEAR)
+     {
+-        nav_msgs::Odometry odometry;
++        nav_msgs::msg::Odometry odometry;
+         odometry.header = header;
+         odometry.header.frame_id = "world";
+         odometry.child_frame_id = "world";
+@@ -141,55 +161,75 @@ void pubOdometry(const Estimator &estimator, const std_msgs::Header &header)
+         odometry.twist.twist.linear.x = estimator.Vs[WINDOW_SIZE].x();
+         odometry.twist.twist.linear.y = estimator.Vs[WINDOW_SIZE].y();
+         odometry.twist.twist.linear.z = estimator.Vs[WINDOW_SIZE].z();
+-        pub_odometry.publish(odometry);
++        pub_odometry->publish(odometry);
+ 
+-        geometry_msgs::PoseStamped pose_stamped;
++        geometry_msgs::msg::PoseStamped pose_stamped;
+         pose_stamped.header = header;
+         pose_stamped.header.frame_id = "world";
+         pose_stamped.pose = odometry.pose.pose;
+         path.header = header;
+         path.header.frame_id = "world";
+         path.poses.push_back(pose_stamped);
+-        pub_path.publish(path);
++        pub_path->publish(path);
+ 
+         // write result to file
++        // ofstream foutC(VINS_RESULT_PATH, ios::app);
++        // foutC.setf(ios::fixed, ios::floatfield);
++        // foutC.precision(0);
++        // foutC << header.stamp.toSec() * 1e9 << ",";
++        // foutC.precision(5);
++        // foutC << estimator.Ps[WINDOW_SIZE].x() << ","
++        //       << estimator.Ps[WINDOW_SIZE].y() << ","
++        //       << estimator.Ps[WINDOW_SIZE].z() << ","
++        //       << tmp_Q.w() << ","
++        //       << tmp_Q.x() << ","
++        //       << tmp_Q.y() << ","
++        //       << tmp_Q.z() << ","
++        //       << estimator.Vs[WINDOW_SIZE].x() << ","
++        //       << estimator.Vs[WINDOW_SIZE].y() << ","
++        //       << estimator.Vs[WINDOW_SIZE].z() << "," << endl;
++        // foutC.close();
++
++        // write result to file: TUM (timestamp tx ty tz qx qy qz qw), as the SuperVINS port; upstream wrote CSV
+         ofstream foutC(VINS_RESULT_PATH, ios::app);
+-        foutC.setf(ios::fixed, ios::floatfield);
+-        foutC.precision(0);
+-        foutC << header.stamp.toSec() * 1e9 << ",";
+-        foutC.precision(5);
+-        foutC << estimator.Ps[WINDOW_SIZE].x() << ","
+-              << estimator.Ps[WINDOW_SIZE].y() << ","
+-              << estimator.Ps[WINDOW_SIZE].z() << ","
+-              << tmp_Q.w() << ","
+-              << tmp_Q.x() << ","
+-              << tmp_Q.y() << ","
+-              << tmp_Q.z() << ","
+-              << estimator.Vs[WINDOW_SIZE].x() << ","
+-              << estimator.Vs[WINDOW_SIZE].y() << ","
+-              << estimator.Vs[WINDOW_SIZE].z() << "," << endl;
+-        foutC.close();
++        if (!foutC.is_open())
++        {
++            ROS_ERROR_STREAM("Cannot open VINS_RESULT_PATH for writing: " << VINS_RESULT_PATH);
++        }
++        else
++        {
++            foutC.setf(ios::fixed, ios::floatfield);
++            foutC << toSec(header.stamp) << " ";
++            foutC << estimator.Ps[WINDOW_SIZE].x() << " "
++                  << estimator.Ps[WINDOW_SIZE].y() << " "
++                  << estimator.Ps[WINDOW_SIZE].z() << " "
++                  << tmp_Q.x() << " "
++                  << tmp_Q.y() << " "
++                  << tmp_Q.z() << " "
++                  << tmp_Q.w() << endl;
++            foutC.close();
++        }
++
+         Eigen::Vector3d tmp_T = estimator.Ps[WINDOW_SIZE];
+-        printf("time: %f, t: %f %f %f q: %f %f %f %f \n", header.stamp.toSec(), tmp_T.x(), tmp_T.y(), tmp_T.z(),
+-                                                          tmp_Q.w(), tmp_Q.x(), tmp_Q.y(), tmp_Q.z());
++        // printf("time: %f, t: %f %f %f q: %f %f %f %f \n", header.stamp.toSec(), tmp_T.x(), tmp_T.y(), tmp_T.z(), tmp_Q.w(), tmp_Q.x(), tmp_Q.y(), tmp_Q.z());
+     }
+ }
+ 
+-void pubKeyPoses(const Estimator &estimator, const std_msgs::Header &header)
++void pubKeyPoses(const Estimator &estimator, const std_msgs::msg::Header &header)
+ {
+     if (estimator.key_poses.size() == 0)
+         return;
+-    visualization_msgs::Marker key_poses;
++    visualization_msgs::msg::Marker key_poses;
+     key_poses.header = header;
+     key_poses.header.frame_id = "world";
+     key_poses.ns = "key_poses";
+-    key_poses.type = visualization_msgs::Marker::SPHERE_LIST;
+-    key_poses.action = visualization_msgs::Marker::ADD;
++    key_poses.type = visualization_msgs::msg::Marker::SPHERE_LIST;
++    key_poses.action = visualization_msgs::msg::Marker::ADD;
+     key_poses.pose.orientation.w = 1.0;
+-    key_poses.lifetime = ros::Duration();
++    key_poses.lifetime = builtin_interfaces::msg::Duration(); // ROS 2: was ros::Duration() (0: forever)
+ 
+-    //static int key_poses_id = 0;
+-    key_poses.id = 0; //key_poses_id++;
++    // static int key_poses_id = 0;
++    key_poses.id = 0; // key_poses_id++;
+     key_poses.scale.x = 0.05;
+     key_poses.scale.y = 0.05;
+     key_poses.scale.z = 0.05;
+@@ -198,7 +238,7 @@ void pubKeyPoses(const Estimator &estimator, const std_msgs::Header &header)
+ 
+     for (int i = 0; i <= WINDOW_SIZE; i++)
+     {
+-        geometry_msgs::Point pose_marker;
++        geometry_msgs::msg::Point pose_marker;
+         Vector3d correct_pose;
+         correct_pose = estimator.key_poses[i];
+         pose_marker.x = correct_pose.x();
+@@ -206,10 +246,10 @@ void pubKeyPoses(const Estimator &estimator, const std_msgs::Header &header)
+         pose_marker.z = correct_pose.z();
+         key_poses.points.push_back(pose_marker);
+     }
+-    pub_key_poses.publish(key_poses);
++    pub_key_poses->publish(key_poses);
+ }
+ 
+-void pubCameraPose(const Estimator &estimator, const std_msgs::Header &header)
++void pubCameraPose(const Estimator &estimator, const std_msgs::msg::Header &header)
+ {
+     int idx2 = WINDOW_SIZE - 1;
+ 
+@@ -219,7 +259,7 @@ void pubCameraPose(const Estimator &estimator, const std_msgs::Header &header)
+         Vector3d P = estimator.Ps[i] + estimator.Rs[i] * estimator.tic[0];
+         Quaterniond R = Quaterniond(estimator.Rs[i] * estimator.ric[0]);
+ 
+-        nav_msgs::Odometry odometry;
++        nav_msgs::msg::Odometry odometry;
+         odometry.header = header;
+         odometry.header.frame_id = "world";
+         odometry.pose.pose.position.x = P.x();
+@@ -230,11 +270,11 @@ void pubCameraPose(const Estimator &estimator, const std_msgs::Header &header)
+         odometry.pose.pose.orientation.z = R.z();
+         odometry.pose.pose.orientation.w = R.w();
+ 
+-        pub_camera_pose.publish(odometry);
++        pub_camera_pose->publish(odometry);
+ 
+         cameraposevisual.reset();
+         cameraposevisual.add_pose(P, R);
+-        if(STEREO)
++        if (STEREO)
+         {
+             Vector3d P = estimator.Ps[i] + estimator.Rs[i] * estimator.tic[1];
+             Quaterniond R = Quaterniond(estimator.Rs[i] * estimator.ric[1]);
+@@ -244,14 +284,12 @@ void pubCameraPose(const Estimator &estimator, const std_msgs::Header &header)
+     }
+ }
+ 
+-
+-void pubPointCloud(const Estimator &estimator, const std_msgs::Header &header)
++void pubPointCloud(const Estimator &estimator, const std_msgs::msg::Header &header)
+ {
+-    sensor_msgs::PointCloud point_cloud, loop_point_cloud;
++    sensor_msgs::msg::PointCloud point_cloud, loop_point_cloud;
+     point_cloud.header = header;
+     loop_point_cloud.header = header;
+ 
+-
+     for (auto &it_per_id : estimator.f_manager.feature)
+     {
+         int used_num;
+@@ -264,82 +302,81 @@ void pubPointCloud(const Estimator &estimator, const std_msgs::Header &header)
+         Vector3d pts_i = it_per_id.feature_per_frame[0].point * it_per_id.estimated_depth;
+         Vector3d w_pts_i = estimator.Rs[imu_i] * (estimator.ric[0] * pts_i + estimator.tic[0]) + estimator.Ps[imu_i];
+ 
+-        geometry_msgs::Point32 p;
++        geometry_msgs::msg::Point32 p;
+         p.x = w_pts_i(0);
+         p.y = w_pts_i(1);
+         p.z = w_pts_i(2);
+         point_cloud.points.push_back(p);
+     }
+-    pub_point_cloud.publish(point_cloud);
+-
++    pub_point_cloud->publish(point_cloud);
+ 
+     // pub margined potin
+-    sensor_msgs::PointCloud margin_cloud;
++    sensor_msgs::msg::PointCloud margin_cloud;
+     margin_cloud.header = header;
+ 
+     for (auto &it_per_id : estimator.f_manager.feature)
+-    { 
++    {
+         int used_num;
+         used_num = it_per_id.feature_per_frame.size();
+         if (!(used_num >= 2 && it_per_id.start_frame < WINDOW_SIZE - 2))
+             continue;
+-        //if (it_per_id->start_frame > WINDOW_SIZE * 3.0 / 4.0 || it_per_id->solve_flag != 1)
+-        //        continue;
++        // if (it_per_id->start_frame > WINDOW_SIZE * 3.0 / 4.0 || it_per_id->solve_flag != 1)
++        //         continue;
+ 
+-        if (it_per_id.start_frame == 0 && it_per_id.feature_per_frame.size() <= 2 
+-            && it_per_id.solve_flag == 1 )
++        if (it_per_id.start_frame == 0 && it_per_id.feature_per_frame.size() <= 2 && it_per_id.solve_flag == 1)
+         {
+             int imu_i = it_per_id.start_frame;
+             Vector3d pts_i = it_per_id.feature_per_frame[0].point * it_per_id.estimated_depth;
+             Vector3d w_pts_i = estimator.Rs[imu_i] * (estimator.ric[0] * pts_i + estimator.tic[0]) + estimator.Ps[imu_i];
+ 
+-            geometry_msgs::Point32 p;
++            geometry_msgs::msg::Point32 p;
+             p.x = w_pts_i(0);
+             p.y = w_pts_i(1);
+             p.z = w_pts_i(2);
+             margin_cloud.points.push_back(p);
+         }
+     }
+-    pub_margin_cloud.publish(margin_cloud);
++    pub_margin_cloud->publish(margin_cloud);
+ }
+ 
+-
+-void pubTF(const Estimator &estimator, const std_msgs::Header &header)
++void pubTF(const Estimator &estimator, const std_msgs::msg::Header &header)
+ {
+-    if( estimator.solver_flag != Estimator::SolverFlag::NON_LINEAR)
++    if (estimator.solver_flag != Estimator::SolverFlag::NON_LINEAR)
+         return;
+-    static tf::TransformBroadcaster br;
+-    tf::Transform transform;
+-    tf::Quaternion q;
++    // ROS 2: geometry_msgs TransformStamped through tf2_ros (ROS 1: tf::StampedTransform)
+     // body frame
+     Vector3d correct_t;
+     Quaterniond correct_q;
+     correct_t = estimator.Ps[WINDOW_SIZE];
+     correct_q = estimator.Rs[WINDOW_SIZE];
+ 
+-    transform.setOrigin(tf::Vector3(correct_t(0),
+-                                    correct_t(1),
+-                                    correct_t(2)));
+-    q.setW(correct_q.w());
+-    q.setX(correct_q.x());
+-    q.setY(correct_q.y());
+-    q.setZ(correct_q.z());
+-    transform.setRotation(q);
+-    br.sendTransform(tf::StampedTransform(transform, header.stamp, "world", "body"));
++    geometry_msgs::msg::TransformStamped transform;
++    transform.header.stamp = header.stamp;
++    transform.header.frame_id = "world";
++    transform.child_frame_id = "body";
++    transform.transform.translation.x = correct_t(0);
++    transform.transform.translation.y = correct_t(1);
++    transform.transform.translation.z = correct_t(2);
++    transform.transform.rotation.w = correct_q.w();
++    transform.transform.rotation.x = correct_q.x();
++    transform.transform.rotation.y = correct_q.y();
++    transform.transform.rotation.z = correct_q.z();
++    tf_broadcaster->sendTransform(transform);
+ 
+     // camera frame
+-    transform.setOrigin(tf::Vector3(estimator.tic[0].x(),
+-                                    estimator.tic[0].y(),
+-                                    estimator.tic[0].z()));
+-    q.setW(Quaterniond(estimator.ric[0]).w());
+-    q.setX(Quaterniond(estimator.ric[0]).x());
+-    q.setY(Quaterniond(estimator.ric[0]).y());
+-    q.setZ(Quaterniond(estimator.ric[0]).z());
+-    transform.setRotation(q);
+-    br.sendTransform(tf::StampedTransform(transform, header.stamp, "body", "camera"));
+-
+-    
+-    nav_msgs::Odometry odometry;
++    Quaterniond ric_q(estimator.ric[0]);
++    transform.header.frame_id = "body";
++    transform.child_frame_id = "camera";
++    transform.transform.translation.x = estimator.tic[0].x();
++    transform.transform.translation.y = estimator.tic[0].y();
++    transform.transform.translation.z = estimator.tic[0].z();
++    transform.transform.rotation.w = ric_q.w();
++    transform.transform.rotation.x = ric_q.x();
++    transform.transform.rotation.y = ric_q.y();
++    transform.transform.rotation.z = ric_q.z();
++    tf_broadcaster->sendTransform(transform);
++
++    nav_msgs::msg::Odometry odometry;
+     odometry.header = header;
+     odometry.header.frame_id = "world";
+     odometry.pose.pose.position.x = estimator.tic[0].x();
+@@ -350,8 +387,7 @@ void pubTF(const Estimator &estimator, const std_msgs::Header &header)
+     odometry.pose.pose.orientation.y = tmp_q.y();
+     odometry.pose.pose.orientation.z = tmp_q.z();
+     odometry.pose.pose.orientation.w = tmp_q.w();
+-    pub_extrinsic.publish(odometry);
+-
++    pub_extrinsic->publish(odometry);
+ }
+ 
+ void pubKeyframe(const Estimator &estimator)
+@@ -360,12 +396,12 @@ void pubKeyframe(const Estimator &estimator)
+     if (estimator.solver_flag == Estimator::SolverFlag::NON_LINEAR && estimator.marginalization_flag == 0)
+     {
+         int i = WINDOW_SIZE - 2;
+-        //Vector3d P = estimator.Ps[i] + estimator.Rs[i] * estimator.tic[0];
++        // Vector3d P = estimator.Ps[i] + estimator.Rs[i] * estimator.tic[0];
+         Vector3d P = estimator.Ps[i];
+         Quaterniond R = Quaterniond(estimator.Rs[i]);
+ 
+-        nav_msgs::Odometry odometry;
+-        odometry.header.stamp = ros::Time(estimator.Headers[WINDOW_SIZE - 2]);
++        nav_msgs::msg::Odometry odometry;
++        odometry.header.stamp = toRosTime(estimator.Headers[WINDOW_SIZE - 2]);
+         odometry.header.frame_id = "world";
+         odometry.pose.pose.position.x = P.x();
+         odometry.pose.pose.position.y = P.y();
+@@ -374,32 +410,30 @@ void pubKeyframe(const Estimator &estimator)
+         odometry.pose.pose.orientation.y = R.y();
+         odometry.pose.pose.orientation.z = R.z();
+         odometry.pose.pose.orientation.w = R.w();
+-        //printf("time: %f t: %f %f %f r: %f %f %f %f\n", odometry.header.stamp.toSec(), P.x(), P.y(), P.z(), R.w(), R.x(), R.y(), R.z());
++        // printf("time: %f t: %f %f %f r: %f %f %f %f\n", odometry.header.stamp.toSec(), P.x(), P.y(), P.z(), R.w(), R.x(), R.y(), R.z());
+ 
+-        pub_keyframe_pose.publish(odometry);
++        pub_keyframe_pose->publish(odometry);
+ 
+-
+-        sensor_msgs::PointCloud point_cloud;
+-        point_cloud.header.stamp = ros::Time(estimator.Headers[WINDOW_SIZE - 2]);
++        sensor_msgs::msg::PointCloud point_cloud;
++        point_cloud.header.stamp = toRosTime(estimator.Headers[WINDOW_SIZE - 2]);
+         point_cloud.header.frame_id = "world";
+         for (auto &it_per_id : estimator.f_manager.feature)
+         {
+             int frame_size = it_per_id.feature_per_frame.size();
+-            if(it_per_id.start_frame < WINDOW_SIZE - 2 && it_per_id.start_frame + frame_size - 1 >= WINDOW_SIZE - 2 && it_per_id.solve_flag == 1)
++            if (it_per_id.start_frame < WINDOW_SIZE - 2 && it_per_id.start_frame + frame_size - 1 >= WINDOW_SIZE - 2 && it_per_id.solve_flag == 1)
+             {
+ 
+                 int imu_i = it_per_id.start_frame;
+                 Vector3d pts_i = it_per_id.feature_per_frame[0].point * it_per_id.estimated_depth;
+-                Vector3d w_pts_i = estimator.Rs[imu_i] * (estimator.ric[0] * pts_i + estimator.tic[0])
+-                                      + estimator.Ps[imu_i];
+-                geometry_msgs::Point32 p;
++                Vector3d w_pts_i = estimator.Rs[imu_i] * (estimator.ric[0] * pts_i + estimator.tic[0]) + estimator.Ps[imu_i];
++                geometry_msgs::msg::Point32 p;
+                 p.x = w_pts_i(0);
+                 p.y = w_pts_i(1);
+                 p.z = w_pts_i(2);
+                 point_cloud.points.push_back(p);
+ 
+                 int imu_j = WINDOW_SIZE - 2 - it_per_id.start_frame;
+-                sensor_msgs::ChannelFloat32 p_2d;
++                sensor_msgs::msg::ChannelFloat32 p_2d;
+                 p_2d.values.push_back(it_per_id.feature_per_frame[imu_j].point.x());
+                 p_2d.values.push_back(it_per_id.feature_per_frame[imu_j].point.y());
+                 p_2d.values.push_back(it_per_id.feature_per_frame[imu_j].uv.x());
+@@ -407,8 +441,7 @@ void pubKeyframe(const Estimator &estimator)
+                 p_2d.values.push_back(it_per_id.feature_id);
+                 point_cloud.channels.push_back(p_2d);
+             }
+-
+         }
+-        pub_keyframe_point.publish(point_cloud);
++        pub_keyframe_point->publish(point_cloud);
+     }
+ }
+\ No newline at end of file
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/utility/visualization.h b/VINS/VINS-Fusion/vins_estimator/src/utility/visualization.h
+index d2e7e4e..9728c8d 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/utility/visualization.h
++++ b/VINS/VINS-Fusion/vins_estimator/src/utility/visualization.h
+@@ -9,58 +9,62 @@
+ 
+ #pragma once
+ 
+-#include <ros/ros.h>
+-#include <std_msgs/Header.h>
+-#include <std_msgs/Float32.h>
+-#include <std_msgs/Bool.h>
+-#include <sensor_msgs/Imu.h>
+-#include <sensor_msgs/PointCloud.h>
+-#include <sensor_msgs/Image.h>
+-#include <sensor_msgs/image_encodings.h>
++// ROS 2 (letvins_ros2.patch, as SuperVINS's supervins_ros2.patch): rclcpp, tf2_ros and the ROS 2 message headers
++#include <rclcpp/rclcpp.hpp>
++#include <std_msgs/msg/header.hpp>
++#include <std_msgs/msg/float32.hpp>
++#include <std_msgs/msg/bool.hpp>
++#include <sensor_msgs/msg/imu.hpp>
++#include <sensor_msgs/msg/point_cloud.hpp>
++#include <sensor_msgs/msg/image.hpp>
++#include <sensor_msgs/image_encodings.hpp>
+ #include <cv_bridge/cv_bridge.h>
+-#include <nav_msgs/Path.h>
+-#include <nav_msgs/Odometry.h>
+-#include <geometry_msgs/PointStamped.h>
+-#include <visualization_msgs/Marker.h>
+-#include <tf/transform_broadcaster.h>
++#include <nav_msgs/msg/path.hpp>
++#include <nav_msgs/msg/odometry.hpp>
++#include <geometry_msgs/msg/point_stamped.hpp>
++#include <geometry_msgs/msg/pose_stamped.hpp>
++#include <geometry_msgs/msg/transform_stamped.hpp>
++#include <visualization_msgs/msg/marker.hpp>
++#include <tf2_ros/transform_broadcaster.h>
+ #include "CameraPoseVisualization.h"
+ #include <eigen3/Eigen/Dense>
+ #include "../estimator/estimator.h"
+ #include "../estimator/parameters.h"
+ #include <fstream>
+ 
+-extern ros::Publisher pub_odometry;
+-extern ros::Publisher pub_path, pub_pose;
+-extern ros::Publisher pub_cloud, pub_map;
+-extern ros::Publisher pub_key_poses;
+-extern ros::Publisher pub_ref_pose, pub_cur_pose;
+-extern ros::Publisher pub_key;
+-extern nav_msgs::Path path;
+-extern ros::Publisher pub_pose_graph;
++// ROS 2: the ROS 1 file declared more publishers here (pub_pose, pub_cloud, ...) that nothing defined or used
++extern nav_msgs::msg::Path path;
+ extern int IMAGE_ROW, IMAGE_COL;
+ 
+-void registerPub(ros::NodeHandle &n);
++// The publishers (topics ~/odometry, ~/image_track, ... in the node's namespace, as ROS 1's private ones) and
++// the tf broadcaster, on `node`
++void registerPub(const rclcpp::Node::SharedPtr &node);
+ 
+ void pubLatestOdometry(const Eigen::Vector3d &P, const Eigen::Quaterniond &Q, const Eigen::Vector3d &V, double t);
+ 
+ void pubTrackImage(const cv::Mat &imgTrack, const double t);
+ 
++// letvins_ros2.patch: LET-NET2's output on ~/let_feature (letFeatureWanted: someone subscribes)
++bool letFeatureWanted();
++void pubLetFeature(const cv::Mat &feature, const double t);
++
+ void printStatistics(const Estimator &estimator, double t);
+ 
+-void pubOdometry(const Estimator &estimator, const std_msgs::Header &header);
++void pubOdometry(const Estimator &estimator, const std_msgs::msg::Header &header);
+ 
+-void pubInitialGuess(const Estimator &estimator, const std_msgs::Header &header);
++void pubInitialGuess(const Estimator &estimator, const std_msgs::msg::Header &header);
+ 
+-void pubKeyPoses(const Estimator &estimator, const std_msgs::Header &header);
++void pubKeyPoses(const Estimator &estimator, const std_msgs::msg::Header &header);
+ 
+-void pubCameraPose(const Estimator &estimator, const std_msgs::Header &header);
++void pubCameraPose(const Estimator &estimator, const std_msgs::msg::Header &header);
+ 
+-void pubPointCloud(const Estimator &estimator, const std_msgs::Header &header);
++void pubPointCloud(const Estimator &estimator, const std_msgs::msg::Header &header);
+ 
+-void pubTF(const Estimator &estimator, const std_msgs::Header &header);
++void pubTF(const Estimator &estimator, const std_msgs::msg::Header &header);
+ 
+ void pubKeyframe(const Estimator &estimator);
+ 
+ void pubRelocalization(const Estimator &estimator);
+ 
+-void pubCar(const Estimator & estimator, const std_msgs::Header &header);
++void pubCar(const Estimator & estimator, const std_msgs::msg::Header &header);
++
+diff --git a/interface/COLCON_IGNORE b/interface/COLCON_IGNORE
+new file mode 100644
+index 0000000..ab3df22
+--- /dev/null
++++ b/interface/COLCON_IGNORE
+@@ -0,0 +1 @@
++# vio_bringup patch letvins_ros2.patch: not built by colcon (catkin package, or not a ROS package)

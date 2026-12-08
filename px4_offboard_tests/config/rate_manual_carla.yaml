@@ -1,0 +1,99 @@
+# Settings for rate_manual (and its keyboard rate_keys) in CARLA-Air on the laptop: PX4 v1.17.0 (airframe 10016
+# none_iris, carla_sitl.launch.py) flying AirSim's "Blacksheep" frame in Town10HD + ROS 2 Jazzy, px4_msgs
+# release/1.17. Every key is required.
+#
+# rate_manual_sitl.yaml (Gazebo x500, orchard) with the Blacksheep's hover thrust and the beach's heights. You send
+# p, q, r and T; no controller runs (rate_manual.py). The drone starts on open flat sand (a low promenade railing
+# about 13 m ahead, palms beyond): PX4 takes off to 3 m and the abort floor is 1.0 m, which leaves 2 m to learn how
+# a tilt sinks the drone. The handback lands on the spot.
+
+# PX4 v1.17 adds _v<N> to topics whose message has MESSAGE_VERSION > 0 (VehicleLocalPosition, VehicleStatus).
+px4_topics:
+  offboard_control_mode: /fmu/in/offboard_control_mode
+  trajectory_setpoint: /fmu/in/trajectory_setpoint        # take-off, settle, handback (PX4 position control)
+  vehicle_rates_setpoint: /fmu/in/vehicle_rates_setpoint  # your p, q, r, T go out here
+  vehicle_command: /fmu/in/vehicle_command
+  vehicle_local_position: /fmu/out/vehicle_local_position_v1
+  vehicle_attitude: /fmu/out/vehicle_attitude
+  vehicle_status: /fmu/out/vehicle_status_v1
+  vehicle_control_mode: /fmu/out/vehicle_control_mode
+
+target_system: 1            # PX4 MAV_SYS_ID (instance 0 in SITL)
+
+# ---- supervisor (rate_supervisor.py): the flight around the manual rates
+rate_hz: 100                # loop, heartbeat and forwarding rate (all phases)
+takeoff_altitude_m: 3.0     # PX4 climbs this far above the start position: the hover point, above the canopy
+climb_speed_mps: 0.5
+altitude_tolerance_m: 0.15
+position_hold_s: 3.0        # PX4 position hold at altitude; then it keeps holding until your commands arrive
+handback_s: 3.0             # PX4 position hold after the session (once in place), before Land
+# Handback (session end or abort): PX4 position control from where the drone is.
+#   false: hold that spot handback_s, then land on it. true: first to the hover altitude and back above the
+#   take-off point at return_speed_mps, land there
+return_to_takeoff: false
+return_speed_mps: 0.5       # (return_to_takeoff: true)
+return_tolerance_m: 0.3     # (return_to_takeoff: true)
+stream_before_arm_s: 1.0
+status_period_s: 1.0        # [rate] status line period: attitude, height, speed, your command
+
+# Your commands are clamped to these before they are sent
+output_limits:
+  thrust_min: 0.12
+  thrust_max: 0.90
+  rate_max_dps: {roll_pitch: 120.0, yaw: 60.0}
+
+# During the session, any of these hands back to PX4 (then Land, exit code 1)
+abort:
+  tilt_deg: 30.0
+  position_error_m: 0.8     # not used here: there is no reference position (required key)
+  altitude_error_m: 0.5     # not used here (required key)
+  min_height_m: 1.0         # height above the take-off point (flat sand)
+  max_height_m: 8.0         # nothing overhead on the beach (palms are beyond the fence). 4.5 (the orchard's) was hit
+                            # 2.6 s after holding i: auto-repeat added 11 thrust steps in 0.4 s (2026-11-30)
+  fence_radius_m: 8.0       # horizontal distance from the take-off point
+
+timeouts_s:
+  arm_and_offboard: 3.0
+  takeoff: 20.0
+  rate_mode_switch: 1.0     # PX4 applies body_rate at its next 2 Hz control-mode publish (0-0.5 s); at least 0.6
+  rate_inputs: 0.1          # PX4 attitude / local position older than this = abort
+  land_accepted: 3.0
+  disarm_after_land: 40.0
+  telemetry: 1.5
+
+# ---- your input (rate_manual.py ManualRateSource)
+rate_input:
+  topic: /rate_manual/cmd   # px4_msgs/msg/VehicleRatesSetpoint: roll / pitch / yaw = p, q, r [rad/s, FRD],
+                            # thrust_body = [0, 0, -T]
+  timeout_s: 0.3            # a command older than this during the session = abort (rate_keys sends every 20 ms)
+  wait_s: 60.0              # after the settle, PX4 holds the hover point this long for the first command, else lands
+
+session:
+  max_s: 300                # the session ends after this, then handback and Land
+  land_topic: /rate_manual/land   # std_msgs/Empty (keys.layout.land in rate_keys)
+
+# ---- keyboard (rate_keys.py)
+keys:
+  publish_hz: 50            # commands per second, also between key presses
+  status_hz: 10             # status line refresh: what is sent, and attitude / height / speed from PX4 (display only)
+  rate_dps: {roll_pitch: 30.0, yaw: 45.0}   # the rate of one key pulse
+  pulse_s: 0.1              # one press = this long at that rate: 3 deg roll / pitch, 4.5 deg yaw per tap
+  hover_thrust: 0.422       # T at start and on h: AirSim Blacksheep, rate hover mean thrust 0.422 and
+                            # hover_thrust_estimate 0.422 (2026-11-30). Nothing holds the height under manual
+                            # rates: 0.42 sank the drone at 0.03 m/s^2, 2 m in 11 s, into the abort floor
+  thrust_step: 0.002        # one press of i / k: about 0.03 m/s^2 up / down (AirSim: rotor signal 0.2 + 0.8 u),
+                            # fine enough to trim a sink; hold the key to change it faster (auto-repeat)
+  # One key per action: a character, or up / down / left / right / space. Not W A S D, Space or P: typed into the
+  # CARLA-Air window by mistake, those wake CARLA-Air's own drone controller or toggle its physics.
+  layout:
+    pitch_down: up          # q -, nose down
+    pitch_up: down          # q +, nose up
+    roll_left: left         # p -, left side down
+    roll_right: right       # p +, right side down
+    yaw_left: j             # r -, nose left
+    yaw_right: l            # r +, nose right
+    thrust_up: i            # T + thrust_step, stays there
+    thrust_down: k          # T - thrust_step, stays there
+    hover_thrust: h         # T back to hover_thrust
+    stop_turning: c         # all rates 0 now
+    land: x                 # end the session: PX4 holds the spot, then lands on it

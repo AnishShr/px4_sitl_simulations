@@ -1,0 +1,111 @@
+diff --git a/supervins_estimator/src/featureTracker/feature_tracker_dpl.cpp b/supervins_estimator/src/featureTracker/feature_tracker_dpl.cpp
+--- a/supervins_estimator/src/featureTracker/feature_tracker_dpl.cpp
++++ b/supervins_estimator/src/featureTracker/feature_tracker_dpl.cpp
+@@ -73,6 +73,81 @@
+     }
+ }
+ 
++// supervins_uzhfpv patch: the first inference of each model compiles its GPU kernels (ONNX Runtime 1.22 has no code for
++// sm_120, so the driver compiles it: ~40 s with an empty CUDA cache, ~1 s with ~/supervins_noetic_docker/supervins_ws/cuda_cache filled) and
++// allocates its GPU memory. supervins_main.cpp runs this before it subscribes to the images, and the bag launch files
++// start rosbag play only once it has, so no real frame waits for that. Calls the extractor and matcher directly: the
++// tracker's state (row, col, features, the RANSAC history, the [timing] summary) stays untouched.
++void FeatureTrackerDPL::warmUp(int rows, int cols)
++{
++    using Clock = std::chrono::steady_clock;
++    auto seconds = [](Clock::time_point since) { return std::chrono::duration<double>(Clock::now() - since).count(); };
++    ROS_INFO("[warm-up] SuperPoint + LightGlue on a %dx%d test image before subscribing to the images; the first run "
++             "in a new container compiles the GPU kernels (~40 s)", cols, rows);
++    const Clock::time_point start = Clock::now();
++
++    // 600 random grey rectangles: SuperPoint finds their corners (tested on CPU: 800-1100 keypoints at 1280x960,
++    // 640x480, 640x360 and 346x260, more than max_keypoints), so LightGlue runs at a real frame's size. Noise doesn't do:
++    // the resize to 512 px averages it away (4 keypoints). The second frame is the first one shifted, so LightGlue
++    // finds matches.
++    cv::Mat frames[2];
++    frames[0] = cv::Mat(rows, cols, CV_8UC1, cv::Scalar(128));
++    cv::RNG rng(0);
++    for (int i = 0; i < 600; i++)
++    {
++        const int x = rng.uniform(0, cols), y = rng.uniform(0, rows);
++        const int w = rng.uniform(cols / 80, cols / 10 + 1), h = rng.uniform(cols / 80, cols / 10 + 1);
++        cv::rectangle(frames[0], cv::Rect(x, y, w, h), cv::Scalar(rng.uniform(0, 256)), cv::FILLED);
++    }
++    const cv::Mat shift = (cv::Mat_<double>(2, 3) << 1, 0, 8, 0, 1, 5);
++    cv::warpAffine(frames[0], frames[1], shift, frames[0].size(), cv::INTER_LINEAR, cv::BORDER_REFLECT);
++
++    vector<cv::Point2f> kpts[2];
++    vector<float> desc[2];
++    double superpoint_first = 0.0;
++    for (int i = 0; i < 2; i++)
++    {
++        const Clock::time_point t = Clock::now();
++        cv::Mat image = Extractor_PreProcess(frames[i], FeatureExtractorDPL->scale);
++        std::pair<std::vector<cv::Point2f>, float *> result = FeatureExtractorDPL->extract_featurepoints(image);
++        kpts[i] = result.first;
++        // a copy: the pointer is into the extractor's output, which its next call frees
++        desc[i].assign(result.second, result.second + kpts[i].size() * descriptor_size);
++        if (i == 0)
++            superpoint_first = seconds(t);
++    }
++
++    const int n = std::min(kpts[0].size(), kpts[1].size());
++    if (n == 0)
++    {
++        ROS_WARN("[warm-up] SuperPoint found no keypoints in the test image (%.1f s), so LightGlue wasn't run: the first "
++                 "frames may still be slow", seconds(start));
++        return;
++    }
++
++    // LightGlue at the sizes a run sees: all keypoints, fewer in one frame, few in both
++    const int sizes[3][2] = {{n, n}, {n, n / 2}, {std::min(n, 64), std::min(n, 64)}};
++    double lightglue_first = 0.0;
++    size_t matches = 0;
++    for (int i = 0; i < 3; i++)
++    {
++        const Clock::time_point t = Clock::now();
++        vector<cv::Point2f> pts0(kpts[0].begin(), kpts[0].begin() + sizes[i][0]);
++        vector<cv::Point2f> pts1(kpts[1].begin(), kpts[1].begin() + sizes[i][1]);
++        vector<pair<int, int>> result = FeatureMatcherDPL->match_featurepoints(
++            FeatureMatcherDPL->pre_process(pts0, rows, cols), FeatureMatcherDPL->pre_process(pts1, rows, cols),
++            desc[0].data(), desc[1].data());
++        if (i == 0)
++        {
++            lightglue_first = seconds(t);
++            matches = result.size();
++        }
++    }
++
++    ROS_INFO("[warm-up] done in %.1f s (first SuperPoint %.1f s, first LightGlue %.1f s; %d keypoints, %zu matches)",
++             seconds(start), superpoint_first, lightglue_first, n, matches);
++}
++
+ cv::Mat FeatureTrackerDPL::Extractor_PreProcess(const cv::Mat &Image, float &scale)
+ {
+     float temp_scale = scale;
+diff --git a/supervins_estimator/src/featureTracker/feature_tracker_dpl.h b/supervins_estimator/src/featureTracker/feature_tracker_dpl.h
+--- a/supervins_estimator/src/featureTracker/feature_tracker_dpl.h
++++ b/supervins_estimator/src/featureTracker/feature_tracker_dpl.h
+@@ -89,6 +89,8 @@
+     int descriptor_size = 256;
+     unsigned int IMAGE_SIZE_DPL=512; 
+     void initializeExtractorMatcher(int extractor_type_, string &extractor_weight_path, string &matcher_weight_path, float matcher_threshold);
++    // supervins_uzhfpv patch: SuperPoint and LightGlue on a test image of the camera's size, before any real frame
++    void warmUp(int rows, int cols);
+     std::shared_ptr<Extractor_DPL> FeatureExtractorDPL;
+     std::shared_ptr<Matcher_DPL> FeatureMatcherDPL;
+ 
+diff --git a/supervins_estimator/src/supervins_main.cpp b/supervins_estimator/src/supervins_main.cpp
+--- a/supervins_estimator/src/supervins_main.cpp
++++ b/supervins_estimator/src/supervins_main.cpp
+@@ -298,6 +298,10 @@
+     //Set parameters for the estimator. Because some parameters may be optimized, the parameters may be reset. Note that if the multi-thread mode is turned on, the state estimation function has been put into an independent thread to run in set parameter().
+     estimator.setParameter();
+ 
++    // supervins_uzhfpv patch: compile the GPU kernels before subscribing to the images, so the bag (which the launch
++    // files play only once this node has subscribed) starts after it
++    estimator.featureTracker.warmUp(ROW, COL);
++
+ #ifdef EIGEN_DONT_PARALLELIZE
+     ROS_DEBUG("EIGEN_DONT_PARALLELIZE");
+ #endif

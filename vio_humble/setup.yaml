@@ -1,0 +1,32 @@
+# The VIO workspace's upstream sources, for setup_workspace.py. Run it on the host, as your user, once after cloning
+# (and again after a pull that changes a patch), before building the workspace in the container:
+#   python3 setup_workspace.py --config setup.yaml [--dry-run]
+#
+# Each source is a git submodule of this repository, pinned at the commit the patches were made for. The patches are
+# applied in the order listed, then the files copied (this folder's path -> the path inside the submodule). A patched
+# submodule carries .vio_humble_patched (what was applied, with sha256 sums) and is then left as it is. Every path is
+# relative to this file's folder.
+
+sources:
+  - path: vio_humble_ws/src/open_vins           # rpng/open_vins v2.7 (93adc24): ov_core, ov_init, ov_msckf, ov_eval
+    patches:
+      - vio_humble_ws/src/vio_bringup/patches/openvins_letnet.patch          # TrackKLT's LET-NET2 mode, ROS 2 output
+    files: {}
+
+  - path: vio_humble_ws/src/SuperVINS           # luohongk/SuperVINS e9689cf: SuperPoint + LightGlue, VINS back end
+    patches:                                    # this order: each one is made on top of the ones before it
+      - vio_humble_ws/src/vio_bringup/patches/supervins_realtime.patch       # max_keypoints; multiple_thread 2 safe
+      - vio_humble_ws/src/vio_bringup/patches/supervins_timing.patch         # inference + back-end time summaries
+      - vio_humble_ws/src/vio_bringup/patches/supervins_frame_timing.patch   # per-frame front-end timing file
+      - vio_humble_ws/src/vio_bringup/patches/supervins_sfm_checks.patch     # no points from views without parallax
+      - vio_humble_ws/src/vio_bringup/patches/supervins_stereo_klt.patch     # right-image features by KLT (stereo_klt)
+      - vio_humble_ws/src/vio_bringup/patches/supervins_warmup.patch         # GPU warm-up before subscribing
+      - vio_humble_ws/src/vio_bringup/patches/supervins_ros2.patch           # the ROS 2 (ament_cmake) port
+    files: {}
+
+  - path: vio_humble_ws/src/LET-NET2            # linyicheng1/LET-NET2 4713802: LET-NET2 + its VINS-Fusion
+    patches:
+      - vio_humble_ws/src/vio_bringup/patches/letvins_ros2.patch             # LET-VINS (let_vins) on ROS 2, ONNX Runtime
+    files:
+      # LET-NET2 as ONNX (vio_bringup/scripts/export_letnet2_onnx.py, from the repository's letnet2.pth)
+      vio_humble_ws/src/vio_bringup/models/letnet2_desc.onnx: weight/letnet2_desc.onnx

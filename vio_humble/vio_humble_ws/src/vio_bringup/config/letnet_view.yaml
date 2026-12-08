@@ -1,0 +1,18 @@
+# scripts/letnet_view.py: plays a camera topic of a ROS 2 bag through LET-NET2 (ONNX) and shows the image and the
+# network's output side by side. Every key is required. Paths are the vio_humble container's (the host's
+# ~/px4_sitl_ws/src/px4_sitl_simulations/vio_humble/data is /root/data there).
+
+bag: /root/data/sim/orchard_2026-11-26-14-32-51   # ROS 2 bag folder (MCAP or sqlite3)
+topic: /camera/infra1/image_rect_raw                   # sensor_msgs/Image: mono8, 8UC1, rgb8, bgr8 (colour goes to grey)
+model: /root/vio_humble_ws/src/LET-NET2/weight/letnet2_desc.onnx   # export_letnet2_onnx.py's
+
+provider: cuda          # cuda or cpu (ONNX Runtime); the script says which one it really got
+cpu_threads: 4          # ONNX Runtime threads for cpu; 0: its default
+
+start: 0.0              # [s] into the topic's first message
+duration: 0.0           # [s] to play; 0: to the end
+rate: 1.0               # playback speed vs the bag's stamps; 0: as fast as it goes
+
+show_channels: false    # also a row with the three output channels as grey images (key c toggles it)
+display_scale: 0.75     # window size factor
+video: ""               # also write what the window shows to this .mp4; "": no video

@@ -1,0 +1,242 @@
+diff --git a/supervins_estimator/src/estimator/parameters.h b/supervins_estimator/src/estimator/parameters.h
+--- a/supervins_estimator/src/estimator/parameters.h
++++ b/supervins_estimator/src/estimator/parameters.h
+@@ -99,6 +99,7 @@
+ extern  double ransacReprojThreshold;
+ extern float MATCHER_THRESHOLD;
+ extern int MAX_KEYPOINTS; // supervins_uzhfpv patch: the strongest keypoints per frame that LightGlue gets; 0: all
++extern string TIMING_PATH; // supervins_uzhfpv patch: per-frame front-end timing file (timing_path); empty: none
+ 
+ enum ExtractorType //deep-learning based feautre extractor type
+ {
+diff --git a/supervins_estimator/src/estimator/parameters.cpp b/supervins_estimator/src/estimator/parameters.cpp
+--- a/supervins_estimator/src/estimator/parameters.cpp
++++ b/supervins_estimator/src/estimator/parameters.cpp
+@@ -55,6 +55,7 @@
+ float MATCHER_THRESHOLD;
+ double ransacReprojThreshold;
+ int MAX_KEYPOINTS;
++string TIMING_PATH;
+ 
+ template <typename T>
+ T readParam(ros::NodeHandle &n, std::string name)
+@@ -211,6 +212,9 @@
+     MATCHER_THRESHOLD = fsSettings["matche_score_threshold"];
+     ransacReprojThreshold= fsSettings["ransacReprojThreshold"];
+     MAX_KEYPOINTS = fsSettings["max_keypoints"]; // 0 when the config doesn't have it
++    TIMING_PATH.clear();
++    if (!fsSettings["timing_path"].empty())
++        fsSettings["timing_path"] >> TIMING_PATH; // supervins_uzhfpv patch: empty or missing: no timing file
+ 
+     fsSettings.release();
+ }
+diff --git a/supervins_estimator/src/supervins_main.cpp b/supervins_estimator/src/supervins_main.cpp
+--- a/supervins_estimator/src/supervins_main.cpp
++++ b/supervins_estimator/src/supervins_main.cpp
+@@ -287,8 +287,13 @@
+     // 路径配置
+     // Path configuration
+     std::string project_source_dir = PROJECT_SOURCE_DIR;
+-    extractor_weight_global_path = project_source_dir + "/" + extractor_weight_relative_path;
+-    matcher_weight_global_path = project_source_dir + "/" + matcher_weight_relative_path;
++    // supervins_uzhfpv patch: an absolute weight path is taken as it is (e.g. a re-exported LightGlue elsewhere)
++    extractor_weight_global_path = extractor_weight_relative_path.rfind("/", 0) == 0 ? extractor_weight_relative_path
++                                   : project_source_dir + "/" + extractor_weight_relative_path;
++    matcher_weight_global_path = matcher_weight_relative_path.rfind("/", 0) == 0 ? matcher_weight_relative_path
++                                 : project_source_dir + "/" + matcher_weight_relative_path;
++    ROS_INFO("SuperPoint model %s, LightGlue model %s", extractor_weight_global_path.c_str(),
++             matcher_weight_global_path.c_str());
+     // VINS_RESULT_PATH 已在 readParameters() 中由 OUTPUT_FOLDER(绝对路径) 拼好，
+     // 这里不能再次拼接 project_source_dir，否则会得到畸形路径导致 pose 无法保存。
+     // VINS_RESULT_PATH is already a complete absolute path built from OUTPUT_FOLDER
+diff --git a/supervins_estimator/src/featureTracker/extractor_matcher_dpl.h b/supervins_estimator/src/featureTracker/extractor_matcher_dpl.h
+--- a/supervins_estimator/src/featureTracker/extractor_matcher_dpl.h
++++ b/supervins_estimator/src/featureTracker/extractor_matcher_dpl.h
+@@ -29,6 +29,7 @@
+     float scale = 1.0f;
+     std::vector<std::vector<Ort::Value>> outputtensors;
+     std::vector<float> capped_descriptors; // supervins_uzhfpv patch: post_process's descriptors with max_keypoints
++    double last_run_ms = 0.0; // supervins_uzhfpv patch: the last Session->Run (network + copies to and from the GPU)
+     // std::pair<std::vector<cv::Point2f>, std::vector<cv::Point2f>> keypoints_result;
+     // std::pair<std::vector<cv::Point2f>, std::vector<cv::Point2f>> descriptors_result;
+ 
+@@ -68,6 +69,10 @@
+ 
+     float matchThresh=0.5;
+     float last_avg_match_score = 0.0f; // 上一次匹配的平均置信度 / Average confidence of last matching
++    // supervins_uzhfpv patch: the last Session->Run (network + copies to and from the GPU) and the keypoint counts it
++    // got (after the padding to 256): LightGlue's time grows with them
++    double last_run_ms = 0.0;
++    int last_n0 = 0, last_n1 = 0;
+     std::vector<cv::Point2f> pre_process(std::vector<cv::Point2f> kpts, int h, int w);
+     std::vector<std::pair<int,int>> post_process();
+     std::vector<std::pair<int,int>> match_featurepoints(std::vector<cv::Point2f> kpts0, std::vector<cv::Point2f> kpts1, float *desc0, float *desc1);
+diff --git a/supervins_estimator/src/featureTracker/extractor_matcher_dpl.cpp b/supervins_estimator/src/featureTracker/extractor_matcher_dpl.cpp
+--- a/supervins_estimator/src/featureTracker/extractor_matcher_dpl.cpp
++++ b/supervins_estimator/src/featureTracker/extractor_matcher_dpl.cpp
+@@ -1,5 +1,6 @@
+ #include "extractor_matcher_dpl.h"
+ #include <algorithm>
++#include <chrono>
+ #include <numeric>
+ 
+ Extractor_DPL::Extractor_DPL(unsigned int _num_threads) : num_threads(_num_threads)
+@@ -113,8 +114,10 @@
+         memory_info_handler, srcInputTensorValues.data(), srcInputTensorValues.size(),
+         InputNodeShapes[0].data(), InputNodeShapes[0].size()));
+ 
++    const auto run_start = std::chrono::steady_clock::now(); // supervins_uzhfpv patch: network time alone
+     auto output_tensor = Session->Run(Ort::RunOptions{nullptr}, InputNodeNames.data(), input_tensors.data(),
+                                       input_tensors.size(), OutputNodeNames.data(), OutputNodeNames.size());
++    last_run_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - run_start).count();
+ 
+     for (auto &tensor : output_tensor)
+     {
+@@ -314,13 +317,18 @@
+         InputNodeShapes[3].data(), InputNodeShapes[3].size()));
+ 
+     std::vector<Ort::Value> output_tensor;
++    const auto run_start = std::chrono::steady_clock::now(); // supervins_uzhfpv patch: network time alone
++    last_n0 = kpts0.size();
++    last_n1 = kpts1.size();
+     try
+     {
+         output_tensor = Session->Run(Ort::RunOptions{nullptr}, InputNodeNames.data(), input_tensors.data(),
+                                      input_tensors.size(), OutputNodeNames.data(), OutputNodeNames.size());
++        last_run_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - run_start).count();
+     }
+     catch (const Ort::Exception &e)
+     {
++        last_run_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - run_start).count();
+         // GPU 推理失败（如 packed QKV 不支持特定输入大小），返回空匹配
+         // GPU inference failed (e.g. packed QKV unsupported for certain input sizes), return empty matches
+         std::cerr << "[WARN] Matcher GPU inference failed: " << e.what() << std::endl;
+diff --git a/supervins_estimator/src/featureTracker/feature_tracker_dpl.cpp b/supervins_estimator/src/featureTracker/feature_tracker_dpl.cpp
+--- a/supervins_estimator/src/featureTracker/feature_tracker_dpl.cpp
++++ b/supervins_estimator/src/featureTracker/feature_tracker_dpl.cpp
+@@ -18,6 +18,9 @@
+  *******************************************************/
+ 
+ #include "feature_tracker_dpl.h"
++#include <chrono>
++#include <fstream>
++#include <iomanip>
+ 
+ // supervins_uzhfpv patch: inference times, logged as one summary line every 2 s (wall clock). The per-frame prints
+ // below are at rosconsole debug level instead of INFO/stdout, so the summary stays readable.
+@@ -52,6 +55,58 @@
+     }
+ };
+ FrontEndTiming front_end_timing;
++
++// supervins_uzhfpv patch (supervins_frame_timing.patch): one line per frame in TIMING_PATH (the config's timing_path):
++// each network alone (ONNX Runtime's Session->Run, which returns once the GPU is done and the outputs are copied
++// back), the whole steps around them, and the keypoint counts LightGlue's time depends on
++struct FrameTiming
++{
++    double sp_left = 0, sp_right = 0, lg_temporal = 0, lg_stereo = 0;                           // networks [ms]
++    double extract_left = 0, match_temporal = 0, extract_right = 0, match_stereo = 0, tracker = 0; // steps [ms]
++    int kpts_left = 0, kpts_right = 0, lg_temporal_n0 = 0, lg_temporal_n1 = 0, lg_stereo_n0 = 0, lg_stereo_n1 = 0;
++    int temporal_matches = 0, stereo_matches = 0;
++};
++
++void write_frame_timing(double t, const FrameTiming &f)
++{
++    static std::ofstream out;
++    static bool opened = false;
++    if (TIMING_PATH.empty())
++        return;
++    if (!opened)
++    {
++        opened = true;
++        out.open(TIMING_PATH);
++        if (!out)
++        {
++            ROS_ERROR("[timing] can't write the per-frame timing file %s", TIMING_PATH.c_str());
++            return;
++        }
++        out << "# SuperVINS front end, one line per frame (supervins_frame_timing.patch). Times in ms.\n"
++               "# sp_*, lg_*: the network alone (ONNX Runtime Session->Run, including the copies to and from the GPU);\n"
++               "# extract_*, match_*: the whole step (pre- and post-processing, LightGlue + RANSAC); tracker: the whole\n"
++               "# trackImage. kpts_*: SuperPoint's keypoints after max_keypoints; lg_*_n0/n1: what LightGlue got (padded\n"
++               "# to at least 256); *_matches: kept after RANSAC. temporal: previous left -> left; stereo: left -> right.\n"
++               "# t sp_left sp_right lg_temporal lg_stereo extract_left match_temporal extract_right match_stereo tracker"
++               " kpts_left kpts_right lg_temporal_n0 lg_temporal_n1 lg_stereo_n0 lg_stereo_n1 temporal_matches"
++               " stereo_matches\n";
++        ROS_INFO("[timing] per-frame front-end times -> %s", TIMING_PATH.c_str());
++    }
++    if (!out)
++        return;
++    out << std::fixed << std::setprecision(6) << t << std::setprecision(3) << ' ' << f.sp_left << ' ' << f.sp_right
++        << ' ' << f.lg_temporal << ' ' << f.lg_stereo << ' ' << f.extract_left << ' ' << f.match_temporal << ' '
++        << f.extract_right << ' ' << f.match_stereo << ' ' << f.tracker << ' ' << f.kpts_left << ' ' << f.kpts_right
++        << ' ' << f.lg_temporal_n0 << ' ' << f.lg_temporal_n1 << ' ' << f.lg_stereo_n0 << ' ' << f.lg_stereo_n1 << ' '
++        << f.temporal_matches << ' ' << f.stereo_matches << '\n'
++        << std::flush;
++}
++
++void reset_run_timing(Matcher_DPL &matcher)
++{
++    matcher.last_run_ms = 0.0;
++    matcher.last_n0 = matcher.last_n1 = 0;
++}
+ } // namespace
+ 
+ void FeatureTrackerDPL::initializeExtractorMatcher(int extractor_type_, string &extractor_weight_path, string &matcher_weight_path, float matcher_threshold = 0.5)
+@@ -673,6 +728,11 @@
+     const int n_keypoints = cur_pts.size();
+     double match_ms = 0.0;
+     int n_matched = 0;
++    FrameTiming frame_timing; // supervins_uzhfpv patch: the per-frame timing file
++    frame_timing.sp_left = FeatureExtractorDPL->last_run_ms;
++    frame_timing.extract_left = extract_ms;
++    frame_timing.kpts_left = n_keypoints;
++    reset_run_timing(*FeatureMatcherDPL);
+ 
+     // 输出时间到控制台
+     ROS_DEBUG_STREAM("SuperPoint: " << extract_ms << " ms");
+@@ -765,6 +825,11 @@
+         // the number of matched points
+         int n_matches = matches.size();
+         n_matched = n_matches;
++        frame_timing.lg_temporal = FeatureMatcherDPL->last_run_ms; // supervins_uzhfpv patch: per-frame timing
++        frame_timing.lg_temporal_n0 = FeatureMatcherDPL->last_n0;
++        frame_timing.lg_temporal_n1 = FeatureMatcherDPL->last_n1;
++        frame_timing.match_temporal = match_ms;
++        frame_timing.temporal_matches = n_matches;
+         // cout << n_matches <<" points matched in current frame" <<endl;
+ 
+         // first, save the successfully matched points in the temporary vector
+@@ -824,12 +889,23 @@
+ 
+         if (!cur_pts.empty())
+         {
++            TicToc t_extract_right; // supervins_uzhfpv patch: per-frame timing
+             extract_features_dpl(rightImg, cur_right_pts, cur_dplpts_right_descriptors);
++            frame_timing.extract_right = t_extract_right.toc();
++            frame_timing.sp_right = FeatureExtractorDPL->last_run_ms;
++            frame_timing.kpts_right = cur_right_pts.size();
+             vector<pair<int, int>> right_matches;
+ 
+             // double ransac_thresh = 0.5;
++            reset_run_timing(*FeatureMatcherDPL);
++            TicToc t_match_stereo;
+             match_features_dpl(cur_img, rightImg, cur_dplpts_descriptors, cur_dplpts_right_descriptors, right_matches,ransacReprojThreshold);
++            frame_timing.match_stereo = t_match_stereo.toc();
++            frame_timing.lg_stereo = FeatureMatcherDPL->last_run_ms;
++            frame_timing.lg_stereo_n0 = FeatureMatcherDPL->last_n0;
++            frame_timing.lg_stereo_n1 = FeatureMatcherDPL->last_n1;
+             int n_matches_right = right_matches.size();
++            frame_timing.stereo_matches = n_matches_right;
+             for (int i = 0; i < n_matches_right; i++)
+             {
+                 pair<int, int> right_match = right_matches[i];
+@@ -908,6 +984,8 @@
+ 
+     // printf("feature track whole time %f\n", t_r.toc());
+     front_end_timing.add(extract_ms, match_ms, t_r.toc(), n_keypoints, n_matched);
++    frame_timing.tracker = t_r.toc();
++    write_frame_timing(_cur_time, frame_timing);
+     return featureFrame;
+ }
+ 

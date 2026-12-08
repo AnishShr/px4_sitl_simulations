@@ -1,0 +1,257 @@
+diff --git a/supervins_estimator/src/estimator/estimator.cpp b/supervins_estimator/src/estimator/estimator.cpp
+index 7e1f485..05aaa2b 100644
+--- a/supervins_estimator/src/estimator/estimator.cpp
++++ b/supervins_estimator/src/estimator/estimator.cpp
+@@ -184,7 +184,7 @@ void Estimator::inputImage(double t, const cv::Mat &_img, const cv::Mat &_img1)
+         // Save keypoints + descriptors as cv::Mat (N×258): first 2 cols = pixel coords, last 256 = descriptor
+         vector<pair<cv::Point2f, vector<float>>> kptAndDescriptors = featureTracker.cur_dplpts_descriptors;
+ 
+-        std::cout << std::fixed << std::setprecision(9) << t << std::endl;
++        ROS_DEBUG_STREAM(std::fixed << std::setprecision(9) << t);
+ 
+         cv::Mat descriptors(kptAndDescriptors.size(), 258, CV_32FC1);
+ 
+@@ -416,17 +416,30 @@ void Estimator::processMeasurements()
+             auto end = std::chrono::high_resolution_clock::now();
+             std::chrono::duration<double> duration = end - start; // 计算持续时间
+ 
++            // supervins_uzhfpv patch: back-end time, logged as one summary line every 2 s (wall clock)
++            {
++                static std::chrono::steady_clock::time_point since = std::chrono::steady_clock::now();
++                static int frames = 0;
++                static double sum_ms = 0.0, max_ms = 0.0;
++                const double ms = duration.count() * 1000.0;
++                frames++;
++                sum_ms += ms;
++                max_ms = std::max(max_ms, ms);
++                const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - since).count();
++                if (elapsed >= 2.0)
++                {
++                    ROS_INFO("[timing] back end, %d frames in %.1f s (%.1f Hz): window update + Ceres %.1f ms (max %.1f)%s",
++                             frames, elapsed, frames / elapsed, sum_ms / frames, max_ms,
++                             solver_flag == INITIAL ? ", initialising" : "");
++                    since = std::chrono::steady_clock::now();
++                    frames = 0;
++                    sum_ms = max_ms = 0.0;
++                }
++            }
++
+             // 输出时间到控制台
+             // std::cout << "Duration: " << duration.count() << " seconds" << std::endl;
+ 
+-            // 打开文件进行保存（以追加模式打开）
+-            std::ofstream outFile("time_consumption/backend_optimization.txt", std::ios::app);
+-            if (outFile.is_open()) {
+-                outFile << duration.count() <<std::endl; // 写入执行时间
+-                outFile.close(); // 关闭文件
+-            } else {
+-                std::cerr << "Unable to open file" << std::endl; // 错误处理
+-            }
+ 
+             prevTime = curTime;
+ 
+diff --git a/supervins_estimator/src/featureTracker/feature_tracker_dpl.cpp b/supervins_estimator/src/featureTracker/feature_tracker_dpl.cpp
+index dddbbe6..b9177c3 100644
+--- a/supervins_estimator/src/featureTracker/feature_tracker_dpl.cpp
++++ b/supervins_estimator/src/featureTracker/feature_tracker_dpl.cpp
+@@ -18,6 +18,42 @@
+  *******************************************************/
+ 
+ #include "feature_tracker_dpl.h"
++
++// supervins_uzhfpv patch: inference times, logged as one summary line every 2 s (wall clock). The per-frame prints
++// below are at rosconsole debug level instead of INFO/stdout, so the summary stays readable.
++namespace
++{
++struct FrontEndTiming
++{
++    std::chrono::steady_clock::time_point since = std::chrono::steady_clock::now();
++    int frames = 0;
++    double extract = 0.0, match = 0.0, total = 0.0, extract_max = 0.0, match_max = 0.0, total_max = 0.0;
++    long keypoints = 0, matches = 0;
++
++    void add(double extract_ms, double match_ms, double total_ms, int n_keypoints, int n_matches)
++    {
++        frames++;
++        extract += extract_ms;
++        match += match_ms;
++        total += total_ms;
++        extract_max = std::max(extract_max, extract_ms);
++        match_max = std::max(match_max, match_ms);
++        total_max = std::max(total_max, total_ms);
++        keypoints += n_keypoints;
++        matches += n_matches;
++        const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - since).count();
++        if (elapsed < 2.0)
++            return;
++        ROS_INFO("[timing] front end, %d frames in %.1f s (%.1f Hz): SuperPoint %.1f ms (max %.1f), "
++                 "LightGlue+RANSAC %.1f ms (max %.1f), whole tracker %.1f ms (max %.1f); %ld keypoints, %ld matches",
++                 frames, elapsed, frames / elapsed, extract / frames, extract_max, match / frames, match_max,
++                 total / frames, total_max, keypoints / frames, matches / frames);
++        *this = FrontEndTiming();
++    }
++};
++FrontEndTiming front_end_timing;
++} // namespace
++
+ void FeatureTrackerDPL::initializeExtractorMatcher(int extractor_type_, string &extractor_weight_path, string &matcher_weight_path, float matcher_threshold = 0.5)
+ {
+     extractor_type = extractor_type_;
+@@ -283,16 +319,15 @@ void FeatureTrackerDPL::match_features_dpl(cv::Mat prev_img_, cv::Mat cur_img_,
+     }
+ 
+     // DEBUG 打印
+-    std::cout << "[RANSAC] LG=" << tem_matches.size()
++    ROS_DEBUG_STREAM("[RANSAC] LG=" << tem_matches.size()
+               << " | disp=" << std::fixed << std::setprecision(1) << avg_displacement << "px"
+               << " | conf=" << std::setprecision(2) << avg_confidence
+               << " | inlier=" << inlier_count << "(" << std::setprecision(2) << current_inlier_rate << ")"
+-              << " | hist=" << std::setprecision(2) << hist_inlier_rate
+-              << std::flush;
++              << " | hist=" << std::setprecision(2) << hist_inlier_rate);
+ 
+     if (accept_all)
+     {
+-        std::cout << " → " << reason << ", accept all" << std::endl;
++        ROS_DEBUG_STREAM("[RANSAC] → " << reason << ", accept all");
+         result_matches = tem_matches;
+     }
+     else
+@@ -305,7 +340,7 @@ void FeatureTrackerDPL::match_features_dpl(cv::Mat prev_img_, cv::Mat cur_img_,
+                 result_matches.push_back(tem_matches[i]);
+             }
+         }
+-        std::cout << " → filtered, keep " << result_matches.size() << "/" << tem_matches.size() << std::endl;
++        ROS_DEBUG_STREAM("[RANSAC] → filtered, keep " << result_matches.size() << "/" << tem_matches.size());
+     }
+ 
+     // 更新历史内点率（仅在 F 有效时更新，退化帧不计入历史）
+@@ -548,7 +583,6 @@ map<int, vector<pair<int, Eigen::Matrix<double, 7, 1>>>> FeatureTrackerDPL::trac
+     cur_dplpts_descriptors.clear();
+ 
+     // 开始计时
+-    cout<<"extract feature time"<<endl;
+     auto start = std::chrono::high_resolution_clock::now();
+ 
+     // 使用深度学习进行特征点和描述子提取
+@@ -559,19 +593,15 @@ map<int, vector<pair<int, Eigen::Matrix<double, 7, 1>>>> FeatureTrackerDPL::trac
+     auto end = std::chrono::high_resolution_clock::now();
+     std::chrono::duration<double> duration = end - start; // 计算持续时间
+ 
++    // supervins_uzhfpv patch: inputs of the timing summary (front_end_timing, at the end of this function)
++    const double extract_ms = duration.count() * 1000.0;
++    const int n_keypoints = cur_pts.size();
++    double match_ms = 0.0;
++    int n_matched = 0;
++
+     // 输出时间到控制台
+-    std::cout << "Duration: " << duration.count() << " seconds" << std::endl;
+-
+-    // 打开文件进行保存（以追加模式打开）
+-    std::ofstream outFile("time_consumption/feature_extraction_matching.txt", std::ios::app);
+-    if (outFile.is_open()) {
+-        outFile << duration.count() << ","; // 写入执行时间
+-        outFile.close(); // 关闭文件
+-    } else {
+-        std::cerr << "Unable to open file" << std::endl; // 错误处理
+-    }
++    ROS_DEBUG_STREAM("SuperPoint: " << extract_ms << " ms");
+ 
+-    cout<<"save success"<<endl;
+ 
+     // 一些变量容器
+     // some variables containers
+@@ -583,19 +613,19 @@ map<int, vector<pair<int, Eigen::Matrix<double, 7, 1>>>> FeatureTrackerDPL::trac
+     vector<int> temp_ids;
+     vector<int> temp_track_cnt;
+ 
+-    cout << cur_pts.size() << " points extracted in current frame originally" << endl;
++    ROS_DEBUG_STREAM(cur_pts.size() << " points extracted in current frame originally");
+ 
+     // 上一帧特征点不能为空，否则没法追踪
+     // The feature points of the previous frame cannot be empty, otherwise they cannot be tracked.\
+ 
+-    ROS_INFO_STREAM("prev_pts.size() = " << prev_pts.size());
+-    
++    ROS_DEBUG_STREAM("prev_pts.size() = " << prev_pts.size());
++
+     if (prev_pts.size() > 0)
+     {
+         TicToc t_o;
+         vector<pair<int, int>> matches;
+ 
+-        std::cout<<"hasPrediction = "<<hasPrediction<<std::endl;
++        ROS_DEBUG_STREAM("hasPrediction = " << hasPrediction);
+         if (hasPrediction)
+         {
+             // 开始计时
+@@ -618,18 +648,11 @@ map<int, vector<pair<int, Eigen::Matrix<double, 7, 1>>>> FeatureTrackerDPL::trac
+             // 结束计时
+             auto end = std::chrono::high_resolution_clock::now();
+             std::chrono::duration<double> duration = end - start; // 计算持续时间
++            match_ms = duration.count() * 1000.0;
+ 
+             // 输出时间到控制台
+             // std::cout << "Duration: " << duration.count() << " seconds" << std::endl;
+ 
+-            // 打开文件进行保存（以追加模式打开）
+-            std::ofstream outFile("time_consumption/feature_extraction_matching.txt", std::ios::app);
+-            if (outFile.is_open()) {
+-                outFile << duration.count() << std::endl;
+-                outFile.close();
+-            } else {
+-                std::cerr << "Unable to open file" << std::endl;
+-            }
+         }
+         else
+         {
+@@ -652,27 +675,21 @@ map<int, vector<pair<int, Eigen::Matrix<double, 7, 1>>>> FeatureTrackerDPL::trac
+             // use deep-learning extractor to match feature points
+             match_features_dpl(prev_img, cur_img, prev_dplpts_descriptors, cur_dplpts_descriptors, matches,ransacReprojThreshold);
+ 
+-            ROS_INFO_STREAM("matches.size() = " << matches.size());
++            ROS_DEBUG_STREAM("matches.size() = " << matches.size());
+ 
+             // 结束计时
+             auto end = std::chrono::high_resolution_clock::now();
+             std::chrono::duration<double> duration = end - start; // 计算持续时间
++            match_ms = duration.count() * 1000.0;
+ 
+             // 输出时间到控制台
+-            std::cout << "Duration: " << duration.count() << " seconds" << std::endl;
+-
+-            // 打开文件进行保存（以追加模式打开）
+-            std::ofstream outFile("duration.txt", std::ios::app);
+-            if (outFile.is_open()) {
+-                outFile << duration.count() <<std::endl; // 写入执行时间
+-                outFile.close(); // 关闭文件
+-            } else {
+-                std::cerr << "Unable to open file" << std::endl; // 错误处理
+-            }
++            ROS_DEBUG_STREAM("LightGlue+RANSAC: " << match_ms << " ms");
++
+         }
+ 
+         // the number of matched points
+         int n_matches = matches.size();
++        n_matched = n_matches;
+         // cout << n_matches <<" points matched in current frame" <<endl;
+ 
+         // first, save the successfully matched points in the temporary vector
+@@ -767,7 +784,7 @@ map<int, vector<pair<int, Eigen::Matrix<double, 7, 1>>>> FeatureTrackerDPL::trac
+     for (size_t i = 0; i < cur_pts.size(); i++)
+         prevLeftPtsMap[ids[i]] = cur_pts[i];
+ 
+-    ROS_INFO_STREAM("start save ");
++    ROS_DEBUG_STREAM("start save ");
+     
+ 
+     map<int, vector<pair<int, Eigen::Matrix<double, 7, 1>>>> featureFrame; // 要准备返回特征帧了：key值为featureid，value值为map：key值为相机id，value值为7x1向量，分别存放[归一化平面x,归一化平面y,1,像素平面x,像素平面y,归一化平面速度x,归一化平面速度y]
+@@ -815,6 +832,7 @@ map<int, vector<pair<int, Eigen::Matrix<double, 7, 1>>>> FeatureTrackerDPL::trac
+     }
+ 
+     // printf("feature track whole time %f\n", t_r.toc());
++    front_end_timing.add(extract_ms, match_ms, t_r.toc(), n_keypoints, n_matched);
+     return featureFrame;
+ }
+ 

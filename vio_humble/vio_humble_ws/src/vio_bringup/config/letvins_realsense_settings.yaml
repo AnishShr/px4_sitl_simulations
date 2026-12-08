@@ -1,0 +1,22 @@
+%YAML:1.0
+
+# LET-VINS (LET-NET2 + VINS-Fusion, the ROS 2 port let_vins) settings for the RealSense D435i bags: only what
+# launch/letvins_realsense.launch.py has no arg for. That launch runs scripts/realsense_to_vins.py, which adds the
+# cameras, topics, image size and body_T_cam0/1 from the bag and the tunable values from the launch args (their
+# defaults are there, not here), and writes the config let_vins reads (<results_prefix>_vins.yaml, next to the results).
+# Values as LET-NET2's own configs (config/euroc/euroc_stereo_imu_config.yaml) and VINS-Fusion's realsense_d435i.
+
+#common parameters
+imu: 1
+
+#feature tracker parameters
+F_threshold: 1.0        # ransac threshold (pixel); LET-NET2's tracker doesn't call rejectWithF, so unused, as upstream
+show_track: 1           # publish the tracking image (~/image_track; the live plot shows it)
+flow_back: 1            # forward and backward optical flow, both on LET-NET2's feature maps (0.5 px check)
+
+#imu parameters
+g_norm: 9.81            # gravity magnitude
+
+#loop closure parameters (LET-NET2's loop_fusion is not built: it has a COLCON_IGNORE)
+load_previous_pose_graph: 0
+save_image: 0

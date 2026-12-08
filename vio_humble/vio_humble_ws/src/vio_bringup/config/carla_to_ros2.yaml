@@ -1,0 +1,25 @@
+# carla_to_ros2.py: a CarlaAir (AirSim bridge) ROS 1 stereo bag -> a ROS 2 bag laid out like the D435i stereo bags, so
+# every vio_bringup launch (vio_realsense, letvins_realsense, ...) runs on it unchanged with stereo:=true; plus the
+# ground truth as a TUM file (the IMU's pose), for gt:=.
+#   python3 /root/vio_humble_ws/src/vio_bringup/scripts/carla_to_ros2.py --config /root/vio_humble_ws/src/vio_bringup/config/carla_to_ros2.yaml [--dry-run]
+# Every value is needed (no defaults in the script).
+
+input: /root/data/carlaAir/bags/d435i_mission_2026-11-17-11-20-29.bag      # ROS 1 bag
+output: /root/data/carlaAir/d435i_mission_2026-11-17-11-20-29             # ROS 2 bag folder (MCAP); must not exist
+ground_truth: /root/data/carlaAir/d435i_mission_2026-11-17-11-20-29_gt_imu.txt   # TUM: t x y z qx qy qz qw, IMU pose
+
+topics:                     # in the ROS 1 bag -> written as the D435i's
+  left: /airsim/drone_1/cam0/image_raw          # -> /camera/infra1/image_rect_raw (+ /camera/infra1/camera_info)
+  left_info: /airsim/drone_1/cam0/camera_info
+  right: /airsim/drone_1/cam1/image_raw         # -> /camera/infra2/image_rect_raw (+ /camera/infra2/camera_info)
+  right_info: /airsim/drone_1/cam1/camera_info
+  imu: /airsim/drone_1/imu                      # -> /camera/imu
+  odom: /airsim/drone_1/odom                    # -> the ground-truth file (world -> body; the body must be the IMU's
+                                                #    frame or linked to it by /tf_static)
+  tf_static: /tf_static                         # -> /tf_static (the cameras' and the IMU's frames)
+
+grey: true                  # images to mono8 (the bag has bgr8; let_vins treats 3-channel input as LET-NET2 maps)
+retime: true                # each message recorded at its header stamp (the ROS 1 bag has them at receive time,
+                            # images ~0.1 s late): playback then follows the stamps
+start: 0.0                  # s into the bag
+duration: null              # s, or null: to the end

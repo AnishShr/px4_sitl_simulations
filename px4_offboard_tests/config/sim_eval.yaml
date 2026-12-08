@@ -1,0 +1,53 @@
+# VIO evaluation of a SITL flight recorded by record.launch.py. Every key is required.
+#
+#   1. ros2 run px4_offboard_tests sim_bag_to_gt --config sim_eval.yaml
+#        ground truth, PX4's estimate and Nav2's plans from the bag into <bag><out_suffix>/,
+#        and prints the vio_humble commands that run OpenVINS on the bag
+#   2. OpenVINS on the bag, in the vio_humble container (the printed commands)
+#   3. ros2 run px4_offboard_tests sim_vio_compare --config sim_eval.yaml
+#        each run against the ground truth and against Nav2's plan: figure + summary
+#
+# For a new flight set `bag` (record.launch.py logs its path). Copy the file to keep one per
+# flight (--config takes a path too).
+
+sitl_config: sitl.yaml            # its d435i section: ground-truth topic, frames, IMU noise
+bag: ~/px4_sitl_ws/src/px4_sitl_simulations/vio_humble/data/sim/orchard_2026-11-26-14-32-51
+
+vio_humble:                       # for the printed commands
+  host_data: ~/px4_sitl_ws/src/px4_sitl_simulations/vio_humble/data
+  container_data: /root/data      # where the container sees host_data
+  # OpenVINS's IMU noise (Kalibr densities). The white noise is the sim's (sitl d435i.imu). The
+  # sim has no bias random walk, but OpenVINS needs one: these are a D435i's Allan values.
+  acc_w: 4.132785219723178e-05    # m/s^3/sqrt(Hz)
+  gyr_w: 1.1106223553679963e-06   # rad/s^2/sqrt(Hz)
+
+convert:
+  out_suffix: _gt                 # writes <bag>_gt/
+  topics:
+    clock: /clock
+    tf_static: /tf_static
+    plan: /plan
+    goal: /goal_pose
+    px4_odometry: /fmu/out/vehicle_odometry
+  # Nav2's map frame is PX4's local frame (px4_tf). It differs from Gazebo's world by where PX4's
+  # estimator started and by its heading error, and it wanders with PX4's GPS-based estimate.
+  #   rigid_2d  yaw + x, y and a z offset, fitted to PX4's estimate against the ground truth
+  #   identity  no transform
+  map_to_world: rigid_2d
+  fit_yaw_min_extent_m: 2.0       # rigid_2d: fit the yaw only if the flight spans this much in x or y
+
+compare:
+  # TUM files of the IMU's pose on the bag's clock, e.g. OpenVINS's <results_prefix>_openvins.txt.
+  # {bag} is the bag's folder name; relative paths are relative to the bag's parent folder.
+  runs:
+    - label: OpenVINS stereo
+      file: results/{bag}_ov_stereo_klt_openvins.txt
+    - label: LET-VINS stereo      # letvins_realsense.launch.py stereo:=true with_mono:=false (GFTT on LET-NET2's maps)
+      file: results/{bag}_letvins_gftt-let_stereo_letvins.txt
+    - label: LET-NET2 + OpenVINS  # openvins_realsense.launch.py tracker:=let (KLT on LET-NET2's maps)
+      file: results/{bag}_ov_stereo_let_openvins.txt
+  px4: true                       # PX4's estimate as one more line (through convert.map_to_world)
+  align: first_pose               # first_pose: each run's first pose put on the ground truth's; se3: best fit
+  max_match_gap_s: 0.02           # ground truth is interpolated; run poses with none this close are skipped
+  out_name: compare               # writes <bag>_gt/compare.png and compare_summary.yaml
+  show: true                      # show the figure after saving it

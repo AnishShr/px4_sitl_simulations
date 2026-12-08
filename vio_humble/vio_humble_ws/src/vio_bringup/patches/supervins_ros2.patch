@@ -1,0 +1,1671 @@
+diff --git a/camera_models/CMakeLists.txt b/camera_models/CMakeLists.txt
+index 98d93f3..6eccd7e 100644
+--- a/camera_models/CMakeLists.txt
++++ b/camera_models/CMakeLists.txt
+@@ -1,38 +1,19 @@
+-cmake_minimum_required(VERSION 2.8.3)
++# ROS 2 (ament_cmake) build of camodocal's camera models (vio_bringup patch supervins_ros2.patch). The code has no ROS
++# in it; only the catkin parts are replaced. The library is shared, so supervins links it without its dependencies.
++cmake_minimum_required(VERSION 3.8)
+ project(camera_models)
+ 
+ set(CMAKE_BUILD_TYPE "Release")
+-set(CMAKE_CXX_FLAGS "-std=c++14")
+-set(CMAKE_CXX_STANDARD 14)
++set(CMAKE_CXX_STANDARD 17)
+ set(CMAKE_CXX_FLAGS_RELEASE "-O3 -fPIC")
+ 
+-find_package(catkin REQUIRED COMPONENTS
+-    roscpp
+-    std_msgs
+-    )
+-
++find_package(ament_cmake REQUIRED)
+ find_package(Boost REQUIRED COMPONENTS filesystem program_options system)
+ include_directories(${Boost_INCLUDE_DIRS})
+-
+ find_package(OpenCV REQUIRED)
+-
+-# set(EIGEN_INCLUDE_DIR "/usr/local/include/eigen3")
+-# find_package(Ceres REQUIRED)
+-find_package(Ceres REQUIRED PATHS "/home/lhk/Thirdparty/Ceres")
++find_package(Ceres REQUIRED)  # Ceres 2.1 in /usr/local (the vio_humble image)
+ include_directories(${CERES_INCLUDE_DIRS})
+ 
+-
+-catkin_package(
+-    INCLUDE_DIRS include
+-    LIBRARIES camera_models
+-    CATKIN_DEPENDS roscpp std_msgs
+-#    DEPENDS system_lib
+-    )
+-
+-include_directories(
+-    ${catkin_INCLUDE_DIRS}
+-    )
+-
+ include_directories("include")
+ 
+ add_executable(Calibrations 
+@@ -51,7 +32,7 @@ add_executable(Calibrations
+     src/gpl/gpl.cc
+     src/gpl/EigenQuaternionParameterization.cc)
+ 
+-add_library(camera_models
++add_library(camera_models SHARED
+     src/chessboard/Chessboard.cc
+     src/calib/CameraCalibration.cc
+     src/camera_models/Camera.cc
+@@ -68,3 +49,11 @@ add_library(camera_models
+ 
+ target_link_libraries(Calibrations ${Boost_LIBRARIES} ${OpenCV_LIBS} ${CERES_LIBRARIES})
+ target_link_libraries(camera_models ${Boost_LIBRARIES} ${OpenCV_LIBS} ${CERES_LIBRARIES})
++
++install(DIRECTORY include/ DESTINATION include)
++install(TARGETS camera_models ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
++install(TARGETS Calibrations DESTINATION lib/${PROJECT_NAME})
++
++ament_export_include_directories(include)
++ament_export_libraries(camera_models)
++ament_package()
+diff --git a/camera_models/package.xml b/camera_models/package.xml
+index 7c28ebb..5a74155 100644
+--- a/camera_models/package.xml
++++ b/camera_models/package.xml
+@@ -1,54 +1,17 @@
+ <?xml version="1.0"?>
+-<package>
++<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
++<!-- ROS 2 (ament_cmake) manifest (vio_bringup patch supervins_ros2.patch). System dependencies (Boost, OpenCV,
++     Ceres 2.1) come from the vio_humble image. -->
++<package format="3">
+   <name>camera_models</name>
+   <version>0.0.0</version>
+-  <description>The camera_models package</description>
+-
+-  <!-- One maintainer tag required, multiple allowed, one person per tag --> 
+-  <!-- Example:  -->
+-  <!-- <maintainer email="jane.doe@example.com">Jane Doe</maintainer> -->
++  <description>The camera_models package (camodocal), as used by SuperVINS</description>
+   <maintainer email="dvorak@todo.todo">dvorak</maintainer>
+-
+-
+-  <!-- One license tag required, multiple allowed, one license per tag -->
+-  <!-- Commonly used license strings: -->
+-  <!--   BSD, MIT, Boost Software License, GPLv2, GPLv3, LGPLv2.1, LGPLv3 -->
+   <license>TODO</license>
+ 
++  <buildtool_depend>ament_cmake</buildtool_depend>
+ 
+-  <!-- Url tags are optional, but mutiple are allowed, one per tag -->
+-  <!-- Optional attribute type can be: website, bugtracker, or repository -->
+-  <!-- Example: -->
+-  <!-- <url type="website">http://wiki.ros.org/camera_model</url> -->
+-
+-
+-  <!-- Author tags are optional, mutiple are allowed, one per tag -->
+-  <!-- Authors do not have to be maintianers, but could be -->
+-  <!-- Example: -->
+-  <!-- <author email="jane.doe@example.com">Jane Doe</author> -->
+-
+-
+-  <!-- The *_depend tags are used to specify dependencies -->
+-  <!-- Dependencies can be catkin packages or system dependencies -->
+-  <!-- Examples: -->
+-  <!-- Use build_depend for packages you need at compile time: -->
+-  <!--   <build_depend>message_generation</build_depend> -->
+-  <!-- Use buildtool_depend for build tool packages: -->
+-  <!--   <buildtool_depend>catkin</buildtool_depend> -->
+-  <!-- Use run_depend for packages you need at runtime: -->
+-  <!--   <run_depend>message_runtime</run_depend> -->
+-  <!-- Use test_depend for packages you need only for testing: -->
+-  <!--   <test_depend>gtest</test_depend> -->
+-  <buildtool_depend>catkin</buildtool_depend>
+-  <build_depend>roscpp</build_depend>
+-  <build_depend>std_msgs</build_depend>
+-  <run_depend>roscpp</run_depend>
+-  <run_depend>std_msgs</run_depend>
+-
+-
+-  <!-- The export tag contains other, unspecified, tags -->
+   <export>
+-    <!-- Other tools can request additional information be placed here -->
+-
++    <build_type>ament_cmake</build_type>
+   </export>
+-</package>
+\ No newline at end of file
++</package>
+diff --git a/supervins_estimator/CMakeLists.txt b/supervins_estimator/CMakeLists.txt
+index ccc3edd..d24c464 100644
+--- a/supervins_estimator/CMakeLists.txt
++++ b/supervins_estimator/CMakeLists.txt
+@@ -1,40 +1,34 @@
+-cmake_minimum_required(VERSION 2.8.3)
++# ROS 2 (ament_cmake) build of SuperVINS's estimator (vio_bringup patch supervins_ros2.patch): the sources and flags
++# are ROS 1's, the catkin parts are ament's. CMAKE_SOURCE_DIR is this package's folder under colcon as under catkin
++# build, so the configs' ../supervins_estimator/weights_dpl/... model paths still work.
++cmake_minimum_required(VERSION 3.8)
+ project(supervins)
+ 
+ set(CMAKE_BUILD_TYPE "Release")
+-set(CMAKE_CXX_FLAGS "-std=c++14")
+-set(CMAKE_CXX_STANDARD 14)
++set(CMAKE_CXX_STANDARD 17)  # rclcpp (Humble) needs C++17; ROS 1 built with C++14
+ #-DEIGEN_USE_MKL_ALL")
+ set(CMAKE_CXX_FLAGS_RELEASE "-O3 -Wall -g")
+ 
+-find_package(catkin REQUIRED COMPONENTS
+-    roscpp
+-    std_msgs
+-    geometry_msgs
+-    nav_msgs
+-    tf
+-    cv_bridge
+-    camera_models
+-    image_transport)
++find_package(ament_cmake REQUIRED)
++set(ROS_DEPENDENCIES rclcpp builtin_interfaces std_msgs geometry_msgs nav_msgs sensor_msgs visualization_msgs
++    tf2_ros cv_bridge camera_models)
++foreach(dep ${ROS_DEPENDENCIES})
++  find_package(${dep} REQUIRED)
++endforeach()
+ 
+ find_package(OpenCV REQUIRED)
+-find_package(Ceres REQUIRED PATHS "/home/lhk/Thirdparty/Ceres")
++find_package(Ceres REQUIRED)  # Ceres 2.1 in /usr/local (the vio_humble image)
+ set(ONNXRUNTIME_ROOTDIR "/opt/onnxruntime")
+ include_directories("${ONNXRUNTIME_ROOTDIR}/include")
+ link_directories("${ONNXRUNTIME_ROOTDIR}/lib")
+ 
+ include_directories(${PROJECT_SOURCE_DIR}/featureTracker/ort_include/)
+ include_directories(${PROJECT_SOURCE_DIR}/src/estimator/)
+-include_directories(${catkin_INCLUDE_DIRS} ${CERES_INCLUDE_DIRS})
++include_directories(${CERES_INCLUDE_DIRS})
+ 
+ set(CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/cmake)
+ find_package(Eigen3)
+-include_directories(
+-  ${catkin_INCLUDE_DIRS}
+-  ${EIGEN3_INCLUDE_DIR}
+-)
+-
+-catkin_package()
++include_directories(${EIGEN3_INCLUDE_DIR})
+ 
+ add_library(supervins_lib
+     src/estimator/parameters.cpp
+@@ -56,17 +50,16 @@ add_library(supervins_lib
+     src/featureTracker/feature_tracker_dpl.cpp
+     src/featureTracker/extractor_matcher_dpl.cpp
+     src/featureTracker/transform_dpl.cpp)
+-target_link_libraries(supervins_lib ${catkin_LIBRARIES} ${OpenCV_LIBS} ${CERES_LIBRARIES} onnxruntime)
++ament_target_dependencies(supervins_lib ${ROS_DEPENDENCIES})
++target_link_libraries(supervins_lib ${OpenCV_LIBS} ${CERES_LIBRARIES} onnxruntime)
+ 
+ 
+ get_filename_component(PROJECT_SOURCE_DIR_ABS "${CMAKE_SOURCE_DIR}" ABSOLUTE)
+ add_executable(supervins_node src/supervins_main.cpp)
+ target_compile_definitions(supervins_node PRIVATE PROJECT_SOURCE_DIR="${PROJECT_SOURCE_DIR_ABS}")
+-target_link_libraries(supervins_node supervins_lib) 
+-
+-# add_executable(kitti_odom_test src/KITTIOdomTest.cpp )
+-# target_link_libraries(kitti_odom_test vins_lib -pthread) 
++ament_target_dependencies(supervins_node ${ROS_DEPENDENCIES})
++target_link_libraries(supervins_node supervins_lib)
+ 
+-# add_executable(kitti_gps_test src/KITTIGPSTest.cpp)
+-# target_link_libraries(kitti_gps_test vins_lib -pthread) 
++install(TARGETS supervins_node DESTINATION lib/${PROJECT_NAME})
+ 
++ament_package()
+diff --git a/supervins_estimator/package.xml b/supervins_estimator/package.xml
+index 706592f..6611000 100644
+--- a/supervins_estimator/package.xml
++++ b/supervins_estimator/package.xml
+@@ -1,60 +1,28 @@
+ <?xml version="1.0"?>
+-<package>
++<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
++<!-- ROS 2 (ament_cmake) manifest (vio_bringup patch supervins_ros2.patch). System dependencies (OpenCV, Ceres 2.1,
++     ONNX Runtime GPU in /opt/onnxruntime, CUDA, cuDNN) come from the vio_humble image. -->
++<package format="3">
+   <name>supervins</name>
+   <version>0.0.0</version>
+   <description>The supervins package</description>
+-
+-  <!-- One maintainer tag required, multiple allowed, one person per tag --> 
+-  <!-- Example:  -->
+-  <!-- <maintainer email="jane.doe@example.com">Jane Doe</maintainer> -->
+   <maintainer email="luohongkun0715@gmail.com">Luo Hongkun</maintainer>
+-
+-
+-  <!-- One license tag required, multiple allowed, one license per tag -->
+-  <!-- Commonly used license strings: -->
+-  <!--   BSD, MIT, Boost Software License, GPLv2, GPLv3, LGPLv2.1, LGPLv3 -->
+   <license>GPLv3</license>
+ 
++  <buildtool_depend>ament_cmake</buildtool_depend>
+ 
+-  <!-- Url tags are optional, but mutiple are allowed, one per tag -->
+-  <!-- Optional attribute type can be: website, bugtracker, or repository -->
+-  <!-- Example: -->
+-  <!-- <url type="website">http://wiki.ros.org/vins_estimator</url> -->
+-
+-
+-  <!-- Author tags are optional, mutiple are allowed, one per tag -->
+-  <!-- Authors do not have to be maintianers, but could be -->
+-  <!-- Example: -->
+-  <!-- <author email="jane.doe@example.com">Jane Doe</author> -->
+-
++  <depend>rclcpp</depend>
++  <depend>builtin_interfaces</depend>
++  <depend>std_msgs</depend>
++  <depend>geometry_msgs</depend>
++  <depend>nav_msgs</depend>
++  <depend>sensor_msgs</depend>
++  <depend>visualization_msgs</depend>
++  <depend>tf2_ros</depend>
++  <depend>cv_bridge</depend>
++  <depend>camera_models</depend>
+ 
+-  <!-- The *_depend tags are used to specify dependencies -->
+-  <!-- Dependencies can be catkin packages or system dependencies -->
+-  <!-- Examples: -->
+-  <!-- Use build_depend for packages you need at compile time: -->
+-  <!--   <build_depend>message_generation</build_depend> -->
+-  <!-- Use buildtool_depend for build tool packages: -->
+-  <!--   <buildtool_depend>catkin</buildtool_depend> -->
+-  <!-- Use run_depend for packages you need at runtime: -->
+-  <!--   <run_depend>message_runtime</run_depend> -->
+-  <!-- Use test_depend for packages you need only for testing: -->
+-  <!--   <test_depend>gtest</test_depend> -->
+-  <buildtool_depend>catkin</buildtool_depend>
+-  <build_depend>roscpp</build_depend>
+-  <build_depend>image_transport</build_depend>
+-  <build_depend>camera_models</build_depend>
+-
+-  <run_depend>roscpp</run_depend>
+-  <run_depend>image_transport</run_depend>
+-  <run_depend>camera_models</run_depend>
+-
+-
+-  <!-- The export tag contains other, unspecified, tags -->
+   <export>
+-    <!-- You can specify that this package is a metapackage here: -->
+-    <!-- <metapackage/> -->
+-
+-    <!-- Other tools can request additional information be placed here -->
+-
++    <build_type>ament_cmake</build_type>
+   </export>
+ </package>
+diff --git a/supervins_estimator/src/estimator/estimator.cpp b/supervins_estimator/src/estimator/estimator.cpp
+index 1cb36c8..ef5bb96 100644
+--- a/supervins_estimator/src/estimator/estimator.cpp
++++ b/supervins_estimator/src/estimator/estimator.cpp
+@@ -458,9 +458,9 @@ void Estimator::processMeasurements()
+ 
+             printStatistics(*this, 0);
+ 
+-            std_msgs::Header header;
++            std_msgs::msg::Header header; // ROS 2
+             header.frame_id = "world";
+-            header.stamp = ros::Time(feature.first);
++            header.stamp = toRosTime(feature.first); // ROS 2: was ros::Time(feature.first)
+ 
+             pubOdometry(*this, header);
+             pubKeyPoses(*this, header);
+diff --git a/supervins_estimator/src/estimator/estimator.h b/supervins_estimator/src/estimator/estimator.h
+index 17615c4..47a117e 100644
+--- a/supervins_estimator/src/estimator/estimator.h
++++ b/supervins_estimator/src/estimator/estimator.h
+@@ -11,8 +11,8 @@
+  
+ #include <thread>
+ #include <mutex>
+-#include <std_msgs/Header.h>
+-#include <std_msgs/Float32.h>
++#include <std_msgs/msg/header.hpp> // ROS 2: was <std_msgs/Header.h>
++#include <std_msgs/msg/float32.hpp> // ROS 2: was <std_msgs/Float32.h>
+ #include <ceres/ceres.h>
+ #include <unordered_map>
+ #include <queue>
+diff --git a/supervins_estimator/src/estimator/feature_manager.h b/supervins_estimator/src/estimator/feature_manager.h
+index f60927e..47ac990 100644
+--- a/supervins_estimator/src/estimator/feature_manager.h
++++ b/supervins_estimator/src/estimator/feature_manager.h
+@@ -19,8 +19,7 @@ using namespace std;
+ #include <eigen3/Eigen/Dense>
+ using namespace Eigen;
+ 
+-#include <ros/console.h>
+-#include <ros/assert.h>
++#include "../utility/ros_compat.h" // ROS 2: was <ros/console.h> and <ros/assert.h>
+ 
+ #include "parameters.h"
+ #include "../utility/tic_toc.h"
+diff --git a/supervins_estimator/src/estimator/parameters.cpp b/supervins_estimator/src/estimator/parameters.cpp
+index 7b5e47d..c7e077e 100644
+--- a/supervins_estimator/src/estimator/parameters.cpp
++++ b/supervins_estimator/src/estimator/parameters.cpp
+@@ -59,21 +59,8 @@ string TIMING_PATH;
+ int STEREO_KLT;
+ double STEREO_KLT_MAX_DY;
+ 
+-template <typename T>
+-T readParam(ros::NodeHandle &n, std::string name)
+-{
+-    T ans;
+-    if (n.getParam(name, ans))
+-    {
+-        ROS_INFO_STREAM("Loaded " << name << ": " << ans);
+-    }
+-    else
+-    {
+-        ROS_ERROR_STREAM("Failed to load " << name);
+-        n.shutdown();
+-    }
+-    return ans;
+-}
++// ROS 2 (supervins_ros2.patch): readParam(ros::NodeHandle &, name) removed; nothing called it, the config file is
++// read with OpenCV below
+ 
+ void readParameters(std::string config_file)
+ {
+diff --git a/supervins_estimator/src/estimator/parameters.h b/supervins_estimator/src/estimator/parameters.h
+index 8cc5f0b..263153a 100644
+--- a/supervins_estimator/src/estimator/parameters.h
++++ b/supervins_estimator/src/estimator/parameters.h
+@@ -9,7 +9,7 @@
+ 
+ #pragma once
+ 
+-#include <ros/ros.h>
++#include "../utility/ros_compat.h" // ROS 2: was <ros/ros.h>
+ #include <vector>
+ #include <eigen3/Eigen/Dense>
+ #include "../utility/utility.h"
+diff --git a/supervins_estimator/src/factor/imu_factor.h b/supervins_estimator/src/factor/imu_factor.h
+index 9fe3ce0..1666d5e 100644
+--- a/supervins_estimator/src/factor/imu_factor.h
++++ b/supervins_estimator/src/factor/imu_factor.h
+@@ -8,7 +8,7 @@
+  *******************************************************/
+ 
+ #pragma once
+-#include <ros/assert.h>
++#include "../utility/ros_compat.h" // ROS 2: was <ros/assert.h>
+ #include <iostream>
+ #include <eigen3/Eigen/Dense>
+ 
+diff --git a/supervins_estimator/src/factor/initial_bias_factor.h b/supervins_estimator/src/factor/initial_bias_factor.h
+index 0758a1e..721d1bb 100644
+--- a/supervins_estimator/src/factor/initial_bias_factor.h
++++ b/supervins_estimator/src/factor/initial_bias_factor.h
+@@ -11,7 +11,7 @@
+ 
+ #pragma once
+ 
+-#include <ros/assert.h>
++#include "../utility/ros_compat.h" // ROS 2: was <ros/assert.h>
+ #include <ceres/ceres.h>
+ #include <Eigen/Dense>
+ #include "../utility/utility.h"
+diff --git a/supervins_estimator/src/factor/initial_pose_factor.h b/supervins_estimator/src/factor/initial_pose_factor.h
+index 47bd91c..934e2fe 100644
+--- a/supervins_estimator/src/factor/initial_pose_factor.h
++++ b/supervins_estimator/src/factor/initial_pose_factor.h
+@@ -11,7 +11,7 @@
+ 
+ #pragma once
+ 
+-#include <ros/assert.h>
++#include "../utility/ros_compat.h" // ROS 2: was <ros/assert.h>
+ #include <ceres/ceres.h>
+ #include <Eigen/Dense>
+ #include "../utility/utility.h"
+diff --git a/supervins_estimator/src/factor/marginalization_factor.h b/supervins_estimator/src/factor/marginalization_factor.h
+index b0fc1f9..4c9bc95 100644
+--- a/supervins_estimator/src/factor/marginalization_factor.h
++++ b/supervins_estimator/src/factor/marginalization_factor.h
+@@ -9,8 +9,7 @@
+ 
+ #pragma once
+ 
+-#include <ros/ros.h>
+-#include <ros/console.h>
++#include "../utility/ros_compat.h" // ROS 2: was <ros/ros.h> and <ros/console.h>
+ #include <cstdlib>
+ #include <pthread.h>
+ #include <ceres/ceres.h>
+diff --git a/supervins_estimator/src/factor/projectionOneFrameTwoCamFactor.h b/supervins_estimator/src/factor/projectionOneFrameTwoCamFactor.h
+index 94d88fa..b8b4e4a 100644
+--- a/supervins_estimator/src/factor/projectionOneFrameTwoCamFactor.h
++++ b/supervins_estimator/src/factor/projectionOneFrameTwoCamFactor.h
+@@ -11,7 +11,7 @@
+ 
+ #pragma once
+ 
+-#include <ros/assert.h>
++#include "../utility/ros_compat.h" // ROS 2: was <ros/assert.h>
+ #include <ceres/ceres.h>
+ #include <Eigen/Dense>
+ #include "../utility/utility.h"
+diff --git a/supervins_estimator/src/factor/projectionTwoFrameOneCamFactor.h b/supervins_estimator/src/factor/projectionTwoFrameOneCamFactor.h
+index a7650a1..4719165 100644
+--- a/supervins_estimator/src/factor/projectionTwoFrameOneCamFactor.h
++++ b/supervins_estimator/src/factor/projectionTwoFrameOneCamFactor.h
+@@ -11,7 +11,7 @@
+ 
+ #pragma once
+ 
+-#include <ros/assert.h>
++#include "../utility/ros_compat.h" // ROS 2: was <ros/assert.h>
+ #include <ceres/ceres.h>
+ #include <Eigen/Dense>
+ #include "../utility/utility.h"
+diff --git a/supervins_estimator/src/factor/projectionTwoFrameTwoCamFactor.h b/supervins_estimator/src/factor/projectionTwoFrameTwoCamFactor.h
+index fb6220b..41db841 100644
+--- a/supervins_estimator/src/factor/projectionTwoFrameTwoCamFactor.h
++++ b/supervins_estimator/src/factor/projectionTwoFrameTwoCamFactor.h
+@@ -11,7 +11,7 @@
+ 
+ #pragma once
+ 
+-#include <ros/assert.h>
++#include "../utility/ros_compat.h" // ROS 2: was <ros/assert.h>
+ #include <ceres/ceres.h>
+ #include <Eigen/Dense>
+ #include "../utility/utility.h"
+diff --git a/supervins_estimator/src/factor/projection_factor.h b/supervins_estimator/src/factor/projection_factor.h
+index 952cecc..deb2e64 100644
+--- a/supervins_estimator/src/factor/projection_factor.h
++++ b/supervins_estimator/src/factor/projection_factor.h
+@@ -9,7 +9,7 @@
+ 
+ #pragma once
+ 
+-#include <ros/assert.h>
++#include "../utility/ros_compat.h" // ROS 2: was <ros/assert.h>
+ #include <ceres/ceres.h>
+ #include <Eigen/Dense>
+ #include "../utility/utility.h"
+diff --git a/supervins_estimator/src/initial/initial_alignment.h b/supervins_estimator/src/initial/initial_alignment.h
+index 4a6631f..99a7011 100644
+--- a/supervins_estimator/src/initial/initial_alignment.h
++++ b/supervins_estimator/src/initial/initial_alignment.h
+@@ -14,7 +14,7 @@
+ #include <iostream>
+ #include "../factor/imu_factor.h"
+ #include "../utility/utility.h"
+-#include <ros/ros.h>
++#include "../utility/ros_compat.h" // ROS 2: was <ros/ros.h>
+ #include <map>
+ #include "../estimator/feature_manager.h"
+ 
+diff --git a/supervins_estimator/src/initial/initial_ex_rotation.h b/supervins_estimator/src/initial/initial_ex_rotation.h
+index 7eba420..239e2f8 100644
+--- a/supervins_estimator/src/initial/initial_ex_rotation.h
++++ b/supervins_estimator/src/initial/initial_ex_rotation.h
+@@ -19,7 +19,7 @@ using namespace std;
+ 
+ #include <eigen3/Eigen/Dense>
+ using namespace Eigen;
+-#include <ros/console.h>
++#include "../utility/ros_compat.h" // ROS 2: was <ros/console.h>
+ 
+ /* This class help you to calibrate extrinsic rotation between imu and camera when your totally don't konw the extrinsic parameter */
+ class InitialEXRotation
+diff --git a/supervins_estimator/src/initial/solve_5pts.h b/supervins_estimator/src/initial/solve_5pts.h
+index ee3f8d5..1bdacc7 100644
+--- a/supervins_estimator/src/initial/solve_5pts.h
++++ b/supervins_estimator/src/initial/solve_5pts.h
+@@ -19,7 +19,7 @@ using namespace std;
+ #include <eigen3/Eigen/Dense>
+ using namespace Eigen;
+ 
+-#include <ros/console.h>
++#include "../utility/ros_compat.h" // ROS 2: was <ros/console.h>
+ 
+ class MotionEstimator
+ {
+diff --git a/supervins_estimator/src/supervins_main.cpp b/supervins_estimator/src/supervins_main.cpp
+index 5d47f84..07a6dc5 100644
+--- a/supervins_estimator/src/supervins_main.cpp
++++ b/supervins_estimator/src/supervins_main.cpp
+@@ -1,21 +1,35 @@
+ /*******************************************************
+  * Copyright (C) 2019, Aerial Robotics Group, Hong Kong University of Science and Technology
+- * 
++ *
+  * This file is part of VINS.
+- * 
++ *
+  * Licensed under the GNU General Public License v3.0;
+  * you may not use this file except in compliance with the License.
+  *
+  * Author: Qin Tong (qintonguav@gmail.com)
+  *******************************************************/
+ 
++// ROS 2 (rclcpp) version of SuperVINS's node (vio_bringup patch supervins_ros2.patch). The estimator, the buffering
++// and the stereo sync are as in the ROS 1 file; what changed is only the ROS side:
++//   ros2 run supervins supervins_node <config.yaml> [--ros-args -p imu_reliable:=false -p image_reliable:=true]
++// The node is "supervins_estimator", so its topics are /supervins_estimator/odometry, /image_track, ... as before.
++// QoS: the IMU is subscribed best effort (as OpenVINS does; it then takes a RealSense driver's best-effort IMU as well
++// as a bag's reliable one), the images reliable (a bag's, and a RealSense driver set to DEFAULT image QoS). The params
++// imu_reliable and image_reliable change that, e.g. image_reliable:=false for a camera that publishes best effort.
++
+ #include <stdio.h>
+ #include <queue>
+ #include <map>
+ #include <thread>
+ #include <mutex>
+-#include <ros/ros.h>
++#include <cstdlib>
++#include <rclcpp/rclcpp.hpp>
+ #include <cv_bridge/cv_bridge.h>
++#include <sensor_msgs/msg/image.hpp>
++#include <sensor_msgs/msg/imu.hpp>
++#include <sensor_msgs/msg/point_cloud.hpp>
++#include <sensor_msgs/image_encodings.hpp>
++#include <std_msgs/msg/bool.hpp>
+ #include <opencv2/opencv.hpp>
+ #include "estimator/estimator.h"
+ #include "estimator/parameters.h"
+@@ -23,28 +37,25 @@
+ 
+ Estimator estimator;
+ //数据缓存队列，先进先出
+-queue<sensor_msgs::ImuConstPtr> imu_buf;
+-queue<sensor_msgs::PointCloudConstPtr> feature_buf;
+-queue<sensor_msgs::ImageConstPtr> img0_buf;
+-queue<sensor_msgs::ImageConstPtr> img1_buf;
++queue<sensor_msgs::msg::Imu::ConstSharedPtr> imu_buf;
++queue<sensor_msgs::msg::PointCloud::ConstSharedPtr> feature_buf;
++queue<sensor_msgs::msg::Image::ConstSharedPtr> img0_buf;
++queue<sensor_msgs::msg::Image::ConstSharedPtr> img1_buf;
+ //缓冲锁
+ std::mutex m_buf;
+ 
+ 
+ /// @brief 左目图像回调函数
+-/// @param img_msg 
+-void img0_callback(const sensor_msgs::ImageConstPtr &img_msg)
++/// @param img_msg
++void img0_callback(const sensor_msgs::msg::Image::ConstSharedPtr img_msg)
+ {
+-    //上锁，防止这时候其他函数读取
+     m_buf.lock();
+-    //将数据存入缓冲区
+     img0_buf.push(img_msg);
+-    //解锁，这之后其他函数可以读取
+     m_buf.unlock();
+ }
+ 
+ //右目图像回调函数，同左目类似
+-void img1_callback(const sensor_msgs::ImageConstPtr &img_msg)
++void img1_callback(const sensor_msgs::msg::Image::ConstSharedPtr img_msg)
+ {
+     m_buf.lock();
+     img1_buf.push(img_msg);
+@@ -52,12 +63,12 @@ void img1_callback(const sensor_msgs::ImageConstPtr &img_msg)
+ }
+ 
+ //将ROS图像消息格式转化为OpenCV格式 cv::Mat
+-cv::Mat getImageFromMsg(const sensor_msgs::ImageConstPtr &img_msg)
++cv::Mat getImageFromMsg(const sensor_msgs::msg::Image::ConstSharedPtr &img_msg)
+ {
+     cv_bridge::CvImageConstPtr ptr;
+     if (img_msg->encoding == "8UC1")
+     {
+-        sensor_msgs::Image img;
++        sensor_msgs::msg::Image img;
+         img.header = img_msg->header;
+         img.height = img_msg->height;
+         img.width = img_msg->width;
+@@ -75,53 +86,37 @@ cv::Mat getImageFromMsg(const sensor_msgs::ImageConstPtr &img_msg)
+ }
+ 
+ // extract images with same timestamp from two topics
+-//Synchronize the left and right eye images and input the synchronized images into the estimator 
++// Synchronize the left and right images (0.003 s tolerance) and input the synchronized images into the estimator
+ void sync_process()
+ {
+-    while(1)
++    while (rclcpp::ok())
+     {
+-        //双目情况下
+-        //Under binocular conditions
+         if(STEREO)
+         {
+             cv::Mat image0, image1;
+-            std_msgs::Header header;
++            std_msgs::msg::Header header;
+             double time = 0;
+-            //上锁，防止在同步过程中有新图像存入缓冲区
+-            //Lock to prevent new images from being stored in the buffer during synchronization
+             m_buf.lock();
+-
+-            //双目情况下左右目缓冲区都不为0才可以进行同步
+-            //In the case of binocular vision, synchronization can only be performed if the buffers of the left and right eyes are both equal to 0.
+             if (!img0_buf.empty() && !img1_buf.empty())
+             {
+-                //缓冲区中最老的左右目图像时间戳
+-                 //The oldest left and right image timestamp in the buffer
+-                double time0 = img0_buf.front()->header.stamp.toSec();
+-                double time1 = img1_buf.front()->header.stamp.toSec();
++                // The oldest left and right image timestamps in the buffers
++                double time0 = toSec(img0_buf.front()->header.stamp);
++                double time1 = toSec(img1_buf.front()->header.stamp);
+ 
+                 // 0.003s sync tolerance
+-                // 最大允许0.003秒的同步延迟
+-
+-                //最老左目图像比最老右目图像还要更早出现，更早的时间超过0.003s了，那这张最老左目图像就不要了，直接弹出
+-                //The oldest left eye image appears earlier than the oldest right eye image, and the earlier time is more than 0.003s. Then the oldest left eye image is no longer needed and will pop up directly.
+                 if(time0 < time1 - 0.003)
+                 {
+                     img0_buf.pop();
+                     printf("throw img0\n");
+                 }
+-                //最老左目图像比最老右目图像还要更晚出现，更晚的时间超过0.003s了，那这张最老右目图像就不要了，直接弹出
+-                //The oldest left eye image appears later than the oldest right eye image, and the later time is more than 0.003s. Then the oldest right eye image is no longer needed and will pop up directly.
+                 else if(time0 > time1 + 0.003)
+                 {
+                     img1_buf.pop();
+                     printf("throw img1\n");
+                 }
+-                //最老的左右目图像相差不超过0.003，那就是处理它俩了，将这俩图像当作一帧，以左目图像时间戳、header为主，取出图像转化为cv::Mat
+-                //The difference between the oldest left and right eye images does not exceed 0.003, that is to process them. Treat these two images as one frame, mainly the left eye image timestamp and header, take out the image and convert it into cv::mat
+                 else
+                 {
+-                    time = img0_buf.front()->header.stamp.toSec();
++                    time = toSec(img0_buf.front()->header.stamp);
+                     header = img0_buf.front()->header;
+                     image0 = getImageFromMsg(img0_buf.front());
+                     img0_buf.pop();
+@@ -129,41 +124,25 @@ void sync_process()
+                     img1_buf.pop();
+                 }
+             }
+-            //同步完了，可以解锁了
+-            //Synchronization is complete and can be unlocked
+             m_buf.unlock();
+-            //图像不为空的话，输入到估计器里
+-            //If the image is not empty, enter it into the estimator
+             if(!image0.empty())
+                 estimator.inputImage(time, image0, image1);
+         }
+-        //单目情况
+-        //Monocular situation
+         else
+         {
+             cv::Mat image;
+-            std_msgs::Header header;
++            std_msgs::msg::Header header;
+             double time = 0;
+-            //惯例，先上锁，防止读数据时有新数据插入
+-            //As a general rule, lock first to prevent new data from being inserted when reading data.
+             m_buf.lock();
+-            //左目图像缓冲区不为空才能处理
+-            //The left eye image buffer can only be processed if it is not empty.
+             if(!img0_buf.empty())
+             {
+-                //直接取左目最老图像就好了
+-                //Just take the oldest left eye image directly
+-                time = img0_buf.front()->header.stamp.toSec();
++                time = toSec(img0_buf.front()->header.stamp);
+                 header = img0_buf.front()->header;
+                 image = getImageFromMsg(img0_buf.front());
+                 img0_buf.pop();
+             }
+-            //解锁
+-            //Unlock
+             m_buf.unlock();
+             if(!image.empty())
+-                //将图像输入到估计器中，在输入图像的函数中，状态估计就已经开始了
+-                 //Input the image into the estimator. In the function of the input image, the state estimation has already started.
+                 estimator.inputImage(time, image);
+         }
+ 
+@@ -173,9 +152,9 @@ void sync_process()
+ }
+ 
+ //IMU回调函数,imu_buf没用，直接把IMU数据往estimator里输入
+-void imu_callback(const sensor_msgs::ImuConstPtr &imu_msg)
++void imu_callback(const sensor_msgs::msg::Imu::ConstSharedPtr imu_msg)
+ {
+-    double t = imu_msg->header.stamp.toSec();
++    double t = toSec(imu_msg->header.stamp);
+     double dx = imu_msg->linear_acceleration.x;
+     double dy = imu_msg->linear_acceleration.y;
+     double dz = imu_msg->linear_acceleration.z;
+@@ -189,7 +168,7 @@ void imu_callback(const sensor_msgs::ImuConstPtr &imu_msg)
+ }
+ 
+ //特征回调函数，在接收到新的特征时调用,这个函数在VINS-Mono中使用，在VINS-Fusion中feature_tracker内置在了estimator中
+-void feature_callback(const sensor_msgs::PointCloudConstPtr &feature_msg)
++void feature_callback(const sensor_msgs::msg::PointCloud::ConstSharedPtr feature_msg)
+ {
+     map<int, vector<pair<int, Eigen::Matrix<double, 7, 1>>>> featureFrame;
+     for (unsigned int i = 0; i < feature_msg->points.size(); i++)
+@@ -209,19 +188,18 @@ void feature_callback(const sensor_msgs::PointCloudConstPtr &feature_msg)
+             double gy = feature_msg->channels[7].values[i];
+             double gz = feature_msg->channels[8].values[i];
+             pts_gt[feature_id] = Eigen::Vector3d(gx, gy, gz);
+-            //printf("receive pts gt %d %f %f %f\n", feature_id, gx, gy, gz);
+         }
+         ROS_ASSERT(z == 1);
+         Eigen::Matrix<double, 7, 1> xyz_uv_velocity;
+         xyz_uv_velocity << x, y, z, p_u, p_v, velocity_x, velocity_y;
+         featureFrame[feature_id].emplace_back(camera_id,  xyz_uv_velocity);
+     }
+-    double t = feature_msg->header.stamp.toSec();
++    double t = toSec(feature_msg->header.stamp);
+     estimator.inputFeature(t, featureFrame);
+     return;
+ }
+ 
+-void restart_callback(const std_msgs::BoolConstPtr &restart_msg)
++void restart_callback(const std_msgs::msg::Bool::ConstSharedPtr restart_msg)
+ {
+     if (restart_msg->data == true)
+     {
+@@ -232,53 +210,53 @@ void restart_callback(const std_msgs::BoolConstPtr &restart_msg)
+     return;
+ }
+ 
+-void imu_switch_callback(const std_msgs::BoolConstPtr &switch_msg)
++void imu_switch_callback(const std_msgs::msg::Bool::ConstSharedPtr switch_msg)
+ {
+     if (switch_msg->data == true)
+-    {
+-        //ROS_WARN("use IMU!");
+         estimator.changeSensorType(1, STEREO);
+-    }
+     else
+-    {
+-        //ROS_WARN("disable IMU!");
+         estimator.changeSensorType(0, STEREO);
+-    }
+     return;
+ }
+ 
+-void cam_switch_callback(const std_msgs::BoolConstPtr &switch_msg)
++void cam_switch_callback(const std_msgs::msg::Bool::ConstSharedPtr switch_msg)
+ {
+     if (switch_msg->data == true)
+-    {
+-        //ROS_WARN("use stereo!");
+         estimator.changeSensorType(USE_IMU, 1);
+-    }
+     else
+-    {
+-        //ROS_WARN("use mono camera (left)!");
+         estimator.changeSensorType(USE_IMU, 0);
+-    }
+     return;
+ }
+ 
+-int main(int argc, char **argv)
++static rclcpp::QoS subscription_qos(size_t depth, bool reliable)
+ {
+-    
+-    ros::init(argc, argv, "supervins_estimator");
+-    ros::NodeHandle n("~");
+-    ros::console::set_logger_level(ROSCONSOLE_DEFAULT_NAME, ros::console::levels::Info);
++    rclcpp::QoS qos{rclcpp::KeepLast(depth)};
++    if (reliable)
++        qos.reliable();
++    else
++        qos.best_effort();
++    return qos;
++}
+ 
+-    if(argc != 2)
++int main(int argc, char **argv)
++{
++    rclcpp::init(argc, argv);
++    // The config file is the one non-ROS argument (ROS 1: argv[1])
++    std::vector<std::string> args = rclcpp::remove_ros_arguments(argc, argv);
++    if (args.size() != 2)
+     {
+-        printf("please intput: rosrun supervins supervins_node [config file] \n"
+-               "for example: upervins supervins_node"
+-               "~/catkin_ws/src/SuperVINS/config/euroc/euroc_mono_imu_config.yaml \n");
++        printf("please input: ros2 run supervins supervins_node [config file]\n"
++               "for example: ros2 run supervins supervins_node "
++               "/root/data/sim/results/orchard_2026-11-26-14-32-51_stereo_vins.yaml\n");
++        rclcpp::shutdown();
+         return 1;
+     }
++    auto node = rclcpp::Node::make_shared("supervins_estimator");
++    const bool imu_reliable = node->declare_parameter<bool>("imu_reliable", false);
++    const bool image_reliable = node->declare_parameter<bool>("image_reliable", true);
+ 
+-    string config_file = argv[1];
+-    printf("config_file: %s\n", argv[1]);
++    string config_file = args[1];
++    printf("config_file: %s\n", config_file.c_str());
+ 
+     //读取参数，包括相机参数、IMU参数、特征参数等等，读入到parameters.cpp这个文件里的变量里
+     // parameters, including camera parameters, imu parameters, feature parameters, etc., into variables in the file parameters.cpp
+@@ -294,13 +272,11 @@ int main(int argc, char **argv)
+                                  : project_source_dir + "/" + matcher_weight_relative_path;
+     ROS_INFO("SuperPoint model %s, LightGlue model %s", extractor_weight_global_path.c_str(),
+              matcher_weight_global_path.c_str());
+-    // VINS_RESULT_PATH 已在 readParameters() 中由 OUTPUT_FOLDER(绝对路径) 拼好，
+-    // 这里不能再次拼接 project_source_dir，否则会得到畸形路径导致 pose 无法保存。
+     // VINS_RESULT_PATH is already a complete absolute path built from OUTPUT_FOLDER
+     // in readParameters(); prepending project_source_dir again breaks the path.
+ 
+     //给estimator设置参数，因为一些参数可能被优化，所以可能会重置参数，注意，如果开启了多线程模式，在setParameter()中就已经将状态估计函数放入一个独立线程运行了
+-    //Set parameters for the estimator. Because some parameters may be optimized, the parameters may be reset. Note that if the multi-thread mode is turned on, the state estimation function has been put into an independent thread to run in set parameter().
++    //Set parameters for the estimator. If multi-thread mode is on, setParameter() starts the state estimation in its own thread.
+     estimator.setParameter();
+ 
+     // supervins_uzhfpv patch: compile the GPU kernels before subscribing to the images, so the bag (which the launch
+@@ -313,37 +289,42 @@ int main(int argc, char **argv)
+ 
+     ROS_WARN("waiting for image and imu...");
+ 
+-    registerPub(n);
+-    // 订阅IMU话题的接收器
+-    // Receiver that subscribes to imu topics
+-    ros::Subscriber sub_imu;
++    registerPub(node);
++    // Receiver that subscribes to imu topics: each IMU message goes to the estimator
++    rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr sub_imu;
+     if(USE_IMU)
+-    {
+-        // 接收来自IMU_TOPIC的IMU数据，每接收一个就送入estimator
+-        // Receive imu data from imu topic, and send each one to the estimator
+-        sub_imu = n.subscribe(IMU_TOPIC, 2000, imu_callback, ros::TransportHints().tcpNoDelay());
+-    }
+-    //接收特征、图像
+-    ros::Subscriber sub_feature = n.subscribe("/feature_tracker/feature", 2000, feature_callback);
+-    ros::Subscriber sub_img0 = n.subscribe(IMAGE0_TOPIC, 100, img0_callback);
+-    ros::Subscriber sub_img1;
++        sub_imu = node->create_subscription<sensor_msgs::msg::Imu>(IMU_TOPIC, subscription_qos(2000, imu_reliable),
++                                                                   imu_callback);
++    auto sub_feature = node->create_subscription<sensor_msgs::msg::PointCloud>("/feature_tracker/feature",
++                                                                               rclcpp::QoS(2000), feature_callback);
++    auto sub_img0 = node->create_subscription<sensor_msgs::msg::Image>(IMAGE0_TOPIC,
++                                                                       subscription_qos(100, image_reliable),
++                                                                       img0_callback);
++    rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr sub_img1;
+     if(STEREO)
+-    {
+-        sub_img1 = n.subscribe(IMAGE1_TOPIC, 100, img1_callback);
+-    }
+-    //接收系统重启、IMU切换、图像切换信号
+-    //Receive system restart, imu switching, image switching signals
+-    ros::Subscriber sub_restart = n.subscribe("/vins_restart", 100, restart_callback);
+-    ros::Subscriber sub_imu_switch = n.subscribe("/vins_imu_switch", 100, imu_switch_callback);
+-    ros::Subscriber sub_cam_switch = n.subscribe("/vins_cam_switch", 100, cam_switch_callback);
++        sub_img1 = node->create_subscription<sensor_msgs::msg::Image>(IMAGE1_TOPIC,
++                                                                      subscription_qos(100, image_reliable),
++                                                                      img1_callback);
++    // Receive system restart, imu switching, image switching signals
++    auto sub_restart = node->create_subscription<std_msgs::msg::Bool>("/vins_restart", rclcpp::QoS(100), restart_callback);
++    auto sub_imu_switch = node->create_subscription<std_msgs::msg::Bool>("/vins_imu_switch", rclcpp::QoS(100),
++                                                                         imu_switch_callback);
++    auto sub_cam_switch = node->create_subscription<std_msgs::msg::Bool>("/vins_cam_switch", rclcpp::QoS(100),
++                                                                         cam_switch_callback);
++    ROS_INFO("subscribed: IMU %s (%s), images %s%s%s (%s)", IMU_TOPIC.c_str(), imu_reliable ? "reliable" : "best effort",
++             IMAGE0_TOPIC.c_str(), STEREO ? ", " : "", STEREO ? IMAGE1_TOPIC.c_str() : "",
++             image_reliable ? "reliable" : "best effort");
+ 
+     //同步处理
+     //Synchronization
+     std::thread sync_thread{sync_process};
+-    ros::spin();
+-
+-    return 0;
++    rclcpp::spin(node);
+ 
+-    
+-    
++    // Ctrl-C or the launch's shutdown. The estimator's process thread loops forever and its destructor joins it, so a
++    // normal return would hang (ROS 1's roslaunch ended it with SIGTERM/SIGKILL). The timing file is flushed per
++    // line and the result files are closed after each write, so leave without destructors.
++    rclcpp::shutdown();
++    fflush(stdout);
++    fflush(stderr);
++    std::_Exit(0);
+ }
+diff --git a/supervins_estimator/src/utility/CameraPoseVisualization.cpp b/supervins_estimator/src/utility/CameraPoseVisualization.cpp
+index 16fd1b7..aa2b02d 100644
+--- a/supervins_estimator/src/utility/CameraPoseVisualization.cpp
++++ b/supervins_estimator/src/utility/CameraPoseVisualization.cpp
+@@ -18,7 +18,7 @@ const Eigen::Vector3d CameraPoseVisualization::lt1 = Eigen::Vector3d(-0.7, -0.2,
+ const Eigen::Vector3d CameraPoseVisualization::lt2 = Eigen::Vector3d(-1.0, -0.2, 1.0);
+ const Eigen::Vector3d CameraPoseVisualization::oc = Eigen::Vector3d(0.0, 0.0, 0.0);
+ 
+-void Eigen2Point(const Eigen::Vector3d& v, geometry_msgs::Point& p) {
++void Eigen2Point(const Eigen::Vector3d& v, geometry_msgs::msg::Point& p) {
+     p.x = v.x();
+     p.y = v.y();
+     p.z = v.z();
+@@ -57,18 +57,18 @@ void CameraPoseVisualization::setLineWidth(double width) {
+     m_line_width = width;
+ }
+ void CameraPoseVisualization::add_edge(const Eigen::Vector3d& p0, const Eigen::Vector3d& p1){
+-    visualization_msgs::Marker marker;
++    visualization_msgs::msg::Marker marker;
+ 
+     marker.ns = m_marker_ns;
+     marker.id = m_markers.size() + 1;
+-    marker.type = visualization_msgs::Marker::LINE_LIST;
+-    marker.action = visualization_msgs::Marker::ADD;
++    marker.type = visualization_msgs::msg::Marker::LINE_LIST;
++    marker.action = visualization_msgs::msg::Marker::ADD;
+     marker.scale.x = 0.005;
+ 
+     marker.color.g = 1.0f;
+     marker.color.a = 1.0;
+ 
+-    geometry_msgs::Point point0, point1;
++    geometry_msgs::msg::Point point0, point1;
+ 
+     Eigen2Point(p0, point0);
+     Eigen2Point(p1, point1);
+@@ -80,12 +80,12 @@ void CameraPoseVisualization::add_edge(const Eigen::Vector3d& p0, const Eigen::V
+ }
+ 
+ void CameraPoseVisualization::add_loopedge(const Eigen::Vector3d& p0, const Eigen::Vector3d& p1){
+-    visualization_msgs::Marker marker;
++    visualization_msgs::msg::Marker marker;
+ 
+     marker.ns = m_marker_ns;
+     marker.id = m_markers.size() + 1;
+-    marker.type = visualization_msgs::Marker::LINE_LIST;
+-    marker.action = visualization_msgs::Marker::ADD;
++    marker.type = visualization_msgs::msg::Marker::LINE_LIST;
++    marker.action = visualization_msgs::msg::Marker::ADD;
+     marker.scale.x = 0.04;
+     //marker.scale.x = 0.3;
+ 
+@@ -93,7 +93,7 @@ void CameraPoseVisualization::add_loopedge(const Eigen::Vector3d& p0, const Eige
+     marker.color.b = 1.0f;
+     marker.color.a = 1.0;
+ 
+-    geometry_msgs::Point point0, point1;
++    geometry_msgs::msg::Point point0, point1;
+ 
+     Eigen2Point(p0, point0);
+     Eigen2Point(p1, point1);
+@@ -106,12 +106,12 @@ void CameraPoseVisualization::add_loopedge(const Eigen::Vector3d& p0, const Eige
+ 
+ 
+ void CameraPoseVisualization::add_pose(const Eigen::Vector3d& p, const Eigen::Quaterniond& q) {
+-    visualization_msgs::Marker marker;
++    visualization_msgs::msg::Marker marker;
+ 
+     marker.ns = m_marker_ns;
+     marker.id = m_markers.size() + 1;
+-    marker.type = visualization_msgs::Marker::LINE_STRIP;
+-    marker.action = visualization_msgs::Marker::ADD;
++    marker.type = visualization_msgs::msg::Marker::LINE_STRIP;
++    marker.action = visualization_msgs::msg::Marker::ADD;
+     marker.scale.x = m_line_width;
+ 
+     marker.pose.position.x = 0.0;
+@@ -123,7 +123,7 @@ void CameraPoseVisualization::add_pose(const Eigen::Vector3d& p, const Eigen::Qu
+     marker.pose.orientation.z = 0.0;
+ 
+ 
+-    geometry_msgs::Point pt_lt, pt_lb, pt_rt, pt_rb, pt_oc, pt_lt0, pt_lt1, pt_lt2;
++    geometry_msgs::msg::Point pt_lt, pt_lb, pt_rt, pt_rb, pt_oc, pt_lt0, pt_lt1, pt_lt2;
+ 
+     Eigen2Point(q * (m_scale *imlt) + p, pt_lt);
+     Eigen2Point(q * (m_scale *imlb) + p, pt_lb);
+@@ -195,13 +195,13 @@ void CameraPoseVisualization::reset() {
+ 	m_markers.clear();
+ }
+ 
+-void CameraPoseVisualization::publish_by( ros::Publisher &pub, const std_msgs::Header &header ) {
+-	visualization_msgs::MarkerArray markerArray_msg;
++void CameraPoseVisualization::publish_by( const rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr &pub, const std_msgs::msg::Header &header ) {
++	visualization_msgs::msg::MarkerArray markerArray_msg;
+ 	
+ 	for(auto& marker : m_markers) {
+ 		marker.header = header;
+ 		markerArray_msg.markers.push_back(marker);
+ 	}
+ 
+-	pub.publish(markerArray_msg);
++	pub->publish(markerArray_msg);
+ }
+\ No newline at end of file
+diff --git a/supervins_estimator/src/utility/CameraPoseVisualization.h b/supervins_estimator/src/utility/CameraPoseVisualization.h
+index 8339f18..1f9209c 100644
+--- a/supervins_estimator/src/utility/CameraPoseVisualization.h
++++ b/supervins_estimator/src/utility/CameraPoseVisualization.h
+@@ -9,10 +9,13 @@
+ 
+ #pragma once
+ 
+-#include <ros/ros.h>
+-#include <std_msgs/ColorRGBA.h>
+-#include <visualization_msgs/Marker.h>
+-#include <visualization_msgs/MarkerArray.h>
++// ROS 2 (supervins_ros2.patch): rclcpp publisher and ROS 2 message headers
++#include <rclcpp/rclcpp.hpp>
++#include <std_msgs/msg/color_rgba.hpp>
++#include <std_msgs/msg/header.hpp>
++#include <geometry_msgs/msg/point.hpp>
++#include <visualization_msgs/msg/marker.hpp>
++#include <visualization_msgs/msg/marker_array.hpp>
+ #include <Eigen/Dense>
+ #include <Eigen/Geometry>
+ 
+@@ -30,13 +33,13 @@ public:
+ 	void add_pose(const Eigen::Vector3d& p, const Eigen::Quaterniond& q);
+ 	void reset();
+ 
+-	void publish_by(ros::Publisher& pub, const std_msgs::Header& header);
++	void publish_by(const rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr& pub, const std_msgs::msg::Header& header);
+ 	void add_edge(const Eigen::Vector3d& p0, const Eigen::Vector3d& p1);
+ 	void add_loopedge(const Eigen::Vector3d& p0, const Eigen::Vector3d& p1);
+ private:
+-	std::vector<visualization_msgs::Marker> m_markers;
+-	std_msgs::ColorRGBA m_image_boundary_color;
+-	std_msgs::ColorRGBA m_optical_center_connector_color;
++	std::vector<visualization_msgs::msg::Marker> m_markers;
++	std_msgs::msg::ColorRGBA m_image_boundary_color;
++	std_msgs::msg::ColorRGBA m_optical_center_connector_color;
+ 	double m_scale;
+ 	double m_line_width;
+ 
+diff --git a/supervins_estimator/src/utility/ros_compat.h b/supervins_estimator/src/utility/ros_compat.h
+new file mode 100644
+index 0000000..ee2bd2f
+--- /dev/null
++++ b/supervins_estimator/src/utility/ros_compat.h
+@@ -0,0 +1,70 @@
++// vio_bringup patch (supervins_ros2.patch): ROS 2 (rclcpp) versions of the ROS 1 logging and assert macros the
++// estimator uses, so its algorithm files stay as they were (only their #include <ros/...> lines change), plus the
++// stamp conversions that ros::Time did. All logs go to the logger "supervins_estimator", the node's name.
++#pragma once
++
++#include <cstdlib>
++#include <cmath>
++#include <rclcpp/rclcpp.hpp>
++#include <builtin_interfaces/msg/time.hpp>
++
++inline rclcpp::Logger supervins_logger() { return rclcpp::get_logger("supervins_estimator"); }
++
++#define ROS_DEBUG(...) RCLCPP_DEBUG(supervins_logger(), __VA_ARGS__)
++#define ROS_INFO(...) RCLCPP_INFO(supervins_logger(), __VA_ARGS__)
++#define ROS_WARN(...) RCLCPP_WARN(supervins_logger(), __VA_ARGS__)
++#define ROS_ERROR(...) RCLCPP_ERROR(supervins_logger(), __VA_ARGS__)
++#define ROS_DEBUG_STREAM(args) RCLCPP_DEBUG_STREAM(supervins_logger(), args)
++#define ROS_INFO_STREAM(args) RCLCPP_INFO_STREAM(supervins_logger(), args)
++#define ROS_WARN_STREAM(args) RCLCPP_WARN_STREAM(supervins_logger(), args)
++#define ROS_ERROR_STREAM(args) RCLCPP_ERROR_STREAM(supervins_logger(), args)
++
++// As ROS 1 with asserts on (SuperVINS's CMake builds without NDEBUG): log where, then abort
++#define ROS_BREAK()                                                                       \
++    do                                                                                    \
++    {                                                                                     \
++        RCLCPP_FATAL(supervins_logger(), "BREAK in %s, %s:%d", __func__, __FILE__, __LINE__); \
++        std::abort();                                                                     \
++    } while (0)
++#define ROS_ASSERT(cond)                                                                       \
++    do                                                                                         \
++    {                                                                                          \
++        if (!(cond))                                                                           \
++        {                                                                                      \
++            RCLCPP_FATAL(supervins_logger(), "ASSERTION FAILED (%s) in %s, %s:%d", #cond, __func__, \
++                         __FILE__, __LINE__);                                                  \
++            std::abort();                                                                      \
++        }                                                                                      \
++    } while (0)
++#define ROS_ASSERT_MSG(cond, ...)                                                              \
++    do                                                                                         \
++    {                                                                                          \
++        if (!(cond))                                                                           \
++        {                                                                                      \
++            RCLCPP_FATAL(supervins_logger(), "ASSERTION FAILED (%s) in %s, %s:%d", #cond, __func__, \
++                         __FILE__, __LINE__);                                                  \
++            RCLCPP_FATAL(supervins_logger(), __VA_ARGS__);                                     \
++            std::abort();                                                                      \
++        }                                                                                      \
++    } while (0)
++
++// ros::Time(t) and stamp.toSec(): seconds as a double <-> a message stamp
++inline builtin_interfaces::msg::Time toRosTime(double t)
++{
++    builtin_interfaces::msg::Time stamp;
++    double sec = std::floor(t);
++    int64_t nsec = static_cast<int64_t>(std::llround((t - sec) * 1e9));
++    if (nsec >= 1000000000) // rounding up to the next second
++    {
++        sec += 1.0;
++        nsec -= 1000000000;
++    }
++    stamp.sec = static_cast<int32_t>(sec);
++    stamp.nanosec = static_cast<uint32_t>(nsec);
++    return stamp;
++}
++
++inline double toSec(const builtin_interfaces::msg::Time &stamp)
++{
++    return static_cast<double>(stamp.sec) + 1e-9 * static_cast<double>(stamp.nanosec);
++}
+diff --git a/supervins_estimator/src/utility/visualization.cpp b/supervins_estimator/src/utility/visualization.cpp
+index 774f59f..8ea21aa 100644
+--- a/supervins_estimator/src/utility/visualization.cpp
++++ b/supervins_estimator/src/utility/visualization.cpp
+@@ -9,22 +9,23 @@
+ 
+ #include "visualization.h"
+ 
+-using namespace ros;
+ using namespace Eigen;
+-ros::Publisher pub_odometry, pub_latest_odometry;
+-ros::Publisher pub_path;
+-ros::Publisher pub_point_cloud, pub_margin_cloud;
+-ros::Publisher pub_key_poses;
+-ros::Publisher pub_camera_pose;
+-ros::Publisher pub_camera_pose_visual;
+-nav_msgs::Path path;
+-
+-ros::Publisher pub_keyframe_pose;
+-ros::Publisher pub_keyframe_point;
+-ros::Publisher pub_extrinsic;
+-ros::Publisher pub_superpoint_descriptors;
+-
+-ros::Publisher pub_image_track;
++// ROS 2 (supervins_ros2.patch): rclcpp publishers on the node registerPub gets, same topics and queue sizes as ROS 1
++rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pub_odometry, pub_latest_odometry;
++rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pub_path;
++rclcpp::Publisher<sensor_msgs::msg::PointCloud>::SharedPtr pub_point_cloud, pub_margin_cloud;
++rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr pub_key_poses;
++rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pub_camera_pose;
++rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr pub_camera_pose_visual;
++nav_msgs::msg::Path path;
++
++rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pub_keyframe_pose;
++rclcpp::Publisher<sensor_msgs::msg::PointCloud>::SharedPtr pub_keyframe_point;
++rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pub_extrinsic;
++rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_superpoint_descriptors;
++
++rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_image_track;
++std::shared_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster; // ROS 1: a static tf::TransformBroadcaster in pubTF
+ 
+ CameraPoseVisualization cameraposevisual(1, 0, 0, 1);
+ static double sum_of_path = 0;
+@@ -32,21 +33,22 @@ static Vector3d last_path(0.0, 0.0, 0.0);
+ 
+ size_t pub_counter = 0;
+ 
+-void registerPub(ros::NodeHandle &n)
++void registerPub(const rclcpp::Node::SharedPtr &node)
+ {
+-    pub_superpoint_descriptors = n.advertise<sensor_msgs::Image>("superpoint_descriptors", 1000);
+-    pub_latest_odometry = n.advertise<nav_msgs::Odometry>("imu_propagate", 1000);
+-    pub_path = n.advertise<nav_msgs::Path>("path", 1000);
+-    pub_odometry = n.advertise<nav_msgs::Odometry>("odometry", 1000);
+-    pub_point_cloud = n.advertise<sensor_msgs::PointCloud>("point_cloud", 1000);
+-    pub_margin_cloud = n.advertise<sensor_msgs::PointCloud>("margin_cloud", 1000);
+-    pub_key_poses = n.advertise<visualization_msgs::Marker>("key_poses", 1000);
+-    pub_camera_pose = n.advertise<nav_msgs::Odometry>("camera_pose", 1000);
+-    pub_camera_pose_visual = n.advertise<visualization_msgs::MarkerArray>("camera_pose_visual", 1000);
+-    pub_keyframe_pose = n.advertise<nav_msgs::Odometry>("keyframe_pose", 1000);
+-    pub_keyframe_point = n.advertise<sensor_msgs::PointCloud>("keyframe_point", 1000);
+-    pub_extrinsic = n.advertise<nav_msgs::Odometry>("extrinsic", 1000);
+-    pub_image_track = n.advertise<sensor_msgs::Image>("image_track", 1000);
++    pub_superpoint_descriptors = node->create_publisher<sensor_msgs::msg::Image>("~/superpoint_descriptors", 1000);
++    pub_latest_odometry = node->create_publisher<nav_msgs::msg::Odometry>("~/imu_propagate", 1000);
++    pub_path = node->create_publisher<nav_msgs::msg::Path>("~/path", 1000);
++    pub_odometry = node->create_publisher<nav_msgs::msg::Odometry>("~/odometry", 1000);
++    pub_point_cloud = node->create_publisher<sensor_msgs::msg::PointCloud>("~/point_cloud", 1000);
++    pub_margin_cloud = node->create_publisher<sensor_msgs::msg::PointCloud>("~/margin_cloud", 1000);
++    pub_key_poses = node->create_publisher<visualization_msgs::msg::Marker>("~/key_poses", 1000);
++    pub_camera_pose = node->create_publisher<nav_msgs::msg::Odometry>("~/camera_pose", 1000);
++    pub_camera_pose_visual = node->create_publisher<visualization_msgs::msg::MarkerArray>("~/camera_pose_visual", 1000);
++    pub_keyframe_pose = node->create_publisher<nav_msgs::msg::Odometry>("~/keyframe_pose", 1000);
++    pub_keyframe_point = node->create_publisher<sensor_msgs::msg::PointCloud>("~/keyframe_point", 1000);
++    pub_extrinsic = node->create_publisher<nav_msgs::msg::Odometry>("~/extrinsic", 1000);
++    pub_image_track = node->create_publisher<sensor_msgs::msg::Image>("~/image_track", 1000);
++    tf_broadcaster = std::make_shared<tf2_ros::TransformBroadcaster>(node);
+ 
+     cameraposevisual.setScale(0.1);
+     cameraposevisual.setLineWidth(0.01);
+@@ -54,8 +56,8 @@ void registerPub(ros::NodeHandle &n)
+ 
+ void pubLatestOdometry(const Eigen::Vector3d &P, const Eigen::Quaterniond &Q, const Eigen::Vector3d &V, double t)
+ {
+-    nav_msgs::Odometry odometry;
+-    odometry.header.stamp = ros::Time(t);
++    nav_msgs::msg::Odometry odometry;
++    odometry.header.stamp = toRosTime(t);
+     odometry.header.frame_id = "world";
+     odometry.pose.pose.position.x = P.x();
+     odometry.pose.pose.position.y = P.y();
+@@ -67,16 +69,16 @@ void pubLatestOdometry(const Eigen::Vector3d &P, const Eigen::Quaterniond &Q, co
+     odometry.twist.twist.linear.x = V.x();
+     odometry.twist.twist.linear.y = V.y();
+     odometry.twist.twist.linear.z = V.z();
+-    pub_latest_odometry.publish(odometry);
++    pub_latest_odometry->publish(odometry);
+ }
+ 
+ void pubTrackImage(const cv::Mat &imgTrack, const double t)
+ {
+-    std_msgs::Header header;
++    std_msgs::msg::Header header;
+     header.frame_id = "world";
+-    header.stamp = ros::Time(t);
+-    sensor_msgs::ImagePtr imgTrackMsg = cv_bridge::CvImage(header, "bgr8", imgTrack).toImageMsg();
+-    pub_image_track.publish(imgTrackMsg);
++    header.stamp = toRosTime(t);
++    sensor_msgs::msg::Image::SharedPtr imgTrackMsg = cv_bridge::CvImage(header, "bgr8", imgTrack).toImageMsg();
++    pub_image_track->publish(*imgTrackMsg);
+ }
+ 
+ void printStatistics(const Estimator &estimator, double t)
+@@ -122,11 +124,11 @@ void printStatistics(const Estimator &estimator, double t)
+         ROS_INFO("td %f", estimator.td);
+ }
+ 
+-void pubOdometry(const Estimator &estimator, const std_msgs::Header &header)
++void pubOdometry(const Estimator &estimator, const std_msgs::msg::Header &header)
+ {
+     if (estimator.solver_flag == Estimator::SolverFlag::NON_LINEAR)
+     {
+-        nav_msgs::Odometry odometry;
++        nav_msgs::msg::Odometry odometry;
+         odometry.header = header;
+         odometry.header.frame_id = "world";
+         odometry.child_frame_id = "world";
+@@ -142,16 +144,16 @@ void pubOdometry(const Estimator &estimator, const std_msgs::Header &header)
+         odometry.twist.twist.linear.x = estimator.Vs[WINDOW_SIZE].x();
+         odometry.twist.twist.linear.y = estimator.Vs[WINDOW_SIZE].y();
+         odometry.twist.twist.linear.z = estimator.Vs[WINDOW_SIZE].z();
+-        pub_odometry.publish(odometry);
++        pub_odometry->publish(odometry);
+ 
+-        geometry_msgs::PoseStamped pose_stamped;
++        geometry_msgs::msg::PoseStamped pose_stamped;
+         pose_stamped.header = header;
+         pose_stamped.header.frame_id = "world";
+         pose_stamped.pose = odometry.pose.pose;
+         path.header = header;
+         path.header.frame_id = "world";
+         path.poses.push_back(pose_stamped);
+-        pub_path.publish(path);
++        pub_path->publish(path);
+ 
+         // write result to file
+         // ofstream foutC(VINS_RESULT_PATH, ios::app);
+@@ -180,7 +182,7 @@ void pubOdometry(const Estimator &estimator, const std_msgs::Header &header)
+         else
+         {
+             foutC.setf(ios::fixed, ios::floatfield);
+-            foutC << header.stamp.toSec() << " ";
++            foutC << toSec(header.stamp) << " ";
+             foutC << estimator.Ps[WINDOW_SIZE].x() << " "
+                   << estimator.Ps[WINDOW_SIZE].y() << " "
+                   << estimator.Ps[WINDOW_SIZE].z() << " "
+@@ -196,18 +198,18 @@ void pubOdometry(const Estimator &estimator, const std_msgs::Header &header)
+     }
+ }
+ 
+-void pubKeyPoses(const Estimator &estimator, const std_msgs::Header &header)
++void pubKeyPoses(const Estimator &estimator, const std_msgs::msg::Header &header)
+ {
+     if (estimator.key_poses.size() == 0)
+         return;
+-    visualization_msgs::Marker key_poses;
++    visualization_msgs::msg::Marker key_poses;
+     key_poses.header = header;
+     key_poses.header.frame_id = "world";
+     key_poses.ns = "key_poses";
+-    key_poses.type = visualization_msgs::Marker::SPHERE_LIST;
+-    key_poses.action = visualization_msgs::Marker::ADD;
++    key_poses.type = visualization_msgs::msg::Marker::SPHERE_LIST;
++    key_poses.action = visualization_msgs::msg::Marker::ADD;
+     key_poses.pose.orientation.w = 1.0;
+-    key_poses.lifetime = ros::Duration();
++    key_poses.lifetime = builtin_interfaces::msg::Duration(); // ROS 2: was ros::Duration() (0: forever)
+ 
+     // static int key_poses_id = 0;
+     key_poses.id = 0; // key_poses_id++;
+@@ -219,7 +221,7 @@ void pubKeyPoses(const Estimator &estimator, const std_msgs::Header &header)
+ 
+     for (int i = 0; i <= WINDOW_SIZE; i++)
+     {
+-        geometry_msgs::Point pose_marker;
++        geometry_msgs::msg::Point pose_marker;
+         Vector3d correct_pose;
+         correct_pose = estimator.key_poses[i];
+         pose_marker.x = correct_pose.x();
+@@ -227,10 +229,10 @@ void pubKeyPoses(const Estimator &estimator, const std_msgs::Header &header)
+         pose_marker.z = correct_pose.z();
+         key_poses.points.push_back(pose_marker);
+     }
+-    pub_key_poses.publish(key_poses);
++    pub_key_poses->publish(key_poses);
+ }
+ 
+-void pubCameraPose(const Estimator &estimator, const std_msgs::Header &header)
++void pubCameraPose(const Estimator &estimator, const std_msgs::msg::Header &header)
+ {
+     int idx2 = WINDOW_SIZE - 1;
+ 
+@@ -240,7 +242,7 @@ void pubCameraPose(const Estimator &estimator, const std_msgs::Header &header)
+         Vector3d P = estimator.Ps[i] + estimator.Rs[i] * estimator.tic[0];
+         Quaterniond R = Quaterniond(estimator.Rs[i] * estimator.ric[0]);
+ 
+-        nav_msgs::Odometry odometry;
++        nav_msgs::msg::Odometry odometry;
+         odometry.header = header;
+         odometry.header.frame_id = "world";
+         odometry.pose.pose.position.x = P.x();
+@@ -251,7 +253,7 @@ void pubCameraPose(const Estimator &estimator, const std_msgs::Header &header)
+         odometry.pose.pose.orientation.z = R.z();
+         odometry.pose.pose.orientation.w = R.w();
+ 
+-        pub_camera_pose.publish(odometry);
++        pub_camera_pose->publish(odometry);
+ 
+         cameraposevisual.reset();
+         cameraposevisual.add_pose(P, R);
+@@ -265,9 +267,9 @@ void pubCameraPose(const Estimator &estimator, const std_msgs::Header &header)
+     }
+ }
+ 
+-void pubPointCloud(const Estimator &estimator, const std_msgs::Header &header)
++void pubPointCloud(const Estimator &estimator, const std_msgs::msg::Header &header)
+ {
+-    sensor_msgs::PointCloud point_cloud, loop_point_cloud;
++    sensor_msgs::msg::PointCloud point_cloud, loop_point_cloud;
+     point_cloud.header = header;
+     loop_point_cloud.header = header;
+ 
+@@ -283,16 +285,16 @@ void pubPointCloud(const Estimator &estimator, const std_msgs::Header &header)
+         Vector3d pts_i = it_per_id.feature_per_frame[0].point * it_per_id.estimated_depth;
+         Vector3d w_pts_i = estimator.Rs[imu_i] * (estimator.ric[0] * pts_i + estimator.tic[0]) + estimator.Ps[imu_i];
+ 
+-        geometry_msgs::Point32 p;
++        geometry_msgs::msg::Point32 p;
+         p.x = w_pts_i(0);
+         p.y = w_pts_i(1);
+         p.z = w_pts_i(2);
+         point_cloud.points.push_back(p);
+     }
+-    pub_point_cloud.publish(point_cloud);
++    pub_point_cloud->publish(point_cloud);
+ 
+     // pub margined potin
+-    sensor_msgs::PointCloud margin_cloud;
++    sensor_msgs::msg::PointCloud margin_cloud;
+     margin_cloud.header = header;
+ 
+     for (auto &it_per_id : estimator.f_manager.feature)
+@@ -310,51 +312,54 @@ void pubPointCloud(const Estimator &estimator, const std_msgs::Header &header)
+             Vector3d pts_i = it_per_id.feature_per_frame[0].point * it_per_id.estimated_depth;
+             Vector3d w_pts_i = estimator.Rs[imu_i] * (estimator.ric[0] * pts_i + estimator.tic[0]) + estimator.Ps[imu_i];
+ 
+-            geometry_msgs::Point32 p;
++            geometry_msgs::msg::Point32 p;
+             p.x = w_pts_i(0);
+             p.y = w_pts_i(1);
+             p.z = w_pts_i(2);
+             margin_cloud.points.push_back(p);
+         }
+     }
+-    pub_margin_cloud.publish(margin_cloud);
++    pub_margin_cloud->publish(margin_cloud);
+ }
+ 
+-void pubTF(const Estimator &estimator, const std_msgs::Header &header)
++void pubTF(const Estimator &estimator, const std_msgs::msg::Header &header)
+ {
+     if (estimator.solver_flag != Estimator::SolverFlag::NON_LINEAR)
+         return;
+-    static tf::TransformBroadcaster br;
+-    tf::Transform transform;
+-    tf::Quaternion q;
++    // ROS 2: geometry_msgs TransformStamped through tf2_ros (ROS 1: tf::StampedTransform)
+     // body frame
+     Vector3d correct_t;
+     Quaterniond correct_q;
+     correct_t = estimator.Ps[WINDOW_SIZE];
+     correct_q = estimator.Rs[WINDOW_SIZE];
+ 
+-    transform.setOrigin(tf::Vector3(correct_t(0),
+-                                    correct_t(1),
+-                                    correct_t(2)));
+-    q.setW(correct_q.w());
+-    q.setX(correct_q.x());
+-    q.setY(correct_q.y());
+-    q.setZ(correct_q.z());
+-    transform.setRotation(q);
+-    br.sendTransform(tf::StampedTransform(transform, header.stamp, "world", "body"));
++    geometry_msgs::msg::TransformStamped transform;
++    transform.header.stamp = header.stamp;
++    transform.header.frame_id = "world";
++    transform.child_frame_id = "body";
++    transform.transform.translation.x = correct_t(0);
++    transform.transform.translation.y = correct_t(1);
++    transform.transform.translation.z = correct_t(2);
++    transform.transform.rotation.w = correct_q.w();
++    transform.transform.rotation.x = correct_q.x();
++    transform.transform.rotation.y = correct_q.y();
++    transform.transform.rotation.z = correct_q.z();
++    tf_broadcaster->sendTransform(transform);
+ 
+     // camera frame
+-    transform.setOrigin(tf::Vector3(estimator.tic[0].x(),
+-                                    estimator.tic[0].y(),
+-                                    estimator.tic[0].z()));
+-    q.setW(Quaterniond(estimator.ric[0]).w());
+-    q.setX(Quaterniond(estimator.ric[0]).x());
+-    q.setY(Quaterniond(estimator.ric[0]).y());
+-    q.setZ(Quaterniond(estimator.ric[0]).z());
+-    transform.setRotation(q);
+-    br.sendTransform(tf::StampedTransform(transform, header.stamp, "body", "camera"));
+-
+-    nav_msgs::Odometry odometry;
++    Quaterniond ric_q(estimator.ric[0]);
++    transform.header.frame_id = "body";
++    transform.child_frame_id = "camera";
++    transform.transform.translation.x = estimator.tic[0].x();
++    transform.transform.translation.y = estimator.tic[0].y();
++    transform.transform.translation.z = estimator.tic[0].z();
++    transform.transform.rotation.w = ric_q.w();
++    transform.transform.rotation.x = ric_q.x();
++    transform.transform.rotation.y = ric_q.y();
++    transform.transform.rotation.z = ric_q.z();
++    tf_broadcaster->sendTransform(transform);
++
++    nav_msgs::msg::Odometry odometry;
+     odometry.header = header;
+     odometry.header.frame_id = "world";
+     odometry.pose.pose.position.x = estimator.tic[0].x();
+@@ -365,10 +370,10 @@ void pubTF(const Estimator &estimator, const std_msgs::Header &header)
+     odometry.pose.pose.orientation.y = tmp_q.y();
+     odometry.pose.pose.orientation.z = tmp_q.z();
+     odometry.pose.pose.orientation.w = tmp_q.w();
+-    pub_extrinsic.publish(odometry);
++    pub_extrinsic->publish(odometry);
+ }
+ 
+-void pubSuperPointDescriptors(Estimator &estimator, std_msgs::Header header)
++void pubSuperPointDescriptors(Estimator &estimator, std_msgs::msg::Header header)
+ {
+     std::vector<std::pair<double, cv::Mat>> temp_superpoint_descriptors;
+ 
+@@ -382,12 +387,11 @@ void pubSuperPointDescriptors(Estimator &estimator, std_msgs::Header header)
+ 
+     for (const auto &pair : temp_superpoint_descriptors)
+     {
+-        ros::Time temp_time(pair.first);
+-        header.stamp = temp_time;
++        header.stamp = toRosTime(pair.first); // ROS 2: was ros::Time
+ 
+         // 使用 32FC1 编码正确传输 float 数据 (N×258: 2列坐标 + 256列描述子)
+-        sensor_msgs::ImagePtr msg = cv_bridge::CvImage(header, "32FC1", pair.second).toImageMsg();
+-        pub_superpoint_descriptors.publish(msg);
++        sensor_msgs::msg::Image::SharedPtr msg = cv_bridge::CvImage(header, "32FC1", pair.second).toImageMsg();
++        pub_superpoint_descriptors->publish(*msg);
+     }
+ }
+ 
+@@ -401,8 +405,8 @@ void pubKeyframe(const Estimator &estimator)
+         Vector3d P = estimator.Ps[i];
+         Quaterniond R = Quaterniond(estimator.Rs[i]);
+ 
+-        nav_msgs::Odometry odometry;
+-        odometry.header.stamp = ros::Time(estimator.Headers[WINDOW_SIZE - 2]);
++        nav_msgs::msg::Odometry odometry;
++        odometry.header.stamp = toRosTime(estimator.Headers[WINDOW_SIZE - 2]);
+         odometry.header.frame_id = "world";
+         odometry.pose.pose.position.x = P.x();
+         odometry.pose.pose.position.y = P.y();
+@@ -413,10 +417,10 @@ void pubKeyframe(const Estimator &estimator)
+         odometry.pose.pose.orientation.w = R.w();
+         // printf("time: %f t: %f %f %f r: %f %f %f %f\n", odometry.header.stamp.toSec(), P.x(), P.y(), P.z(), R.w(), R.x(), R.y(), R.z());
+ 
+-        pub_keyframe_pose.publish(odometry);
++        pub_keyframe_pose->publish(odometry);
+ 
+-        sensor_msgs::PointCloud point_cloud;
+-        point_cloud.header.stamp = ros::Time(estimator.Headers[WINDOW_SIZE - 2]);
++        sensor_msgs::msg::PointCloud point_cloud;
++        point_cloud.header.stamp = toRosTime(estimator.Headers[WINDOW_SIZE - 2]);
+         point_cloud.header.frame_id = "world";
+         for (auto &it_per_id : estimator.f_manager.feature)
+         {
+@@ -427,14 +431,14 @@ void pubKeyframe(const Estimator &estimator)
+                 int imu_i = it_per_id.start_frame;
+                 Vector3d pts_i = it_per_id.feature_per_frame[0].point * it_per_id.estimated_depth;
+                 Vector3d w_pts_i = estimator.Rs[imu_i] * (estimator.ric[0] * pts_i + estimator.tic[0]) + estimator.Ps[imu_i];
+-                geometry_msgs::Point32 p;
++                geometry_msgs::msg::Point32 p;
+                 p.x = w_pts_i(0);
+                 p.y = w_pts_i(1);
+                 p.z = w_pts_i(2);
+                 point_cloud.points.push_back(p);
+ 
+                 int imu_j = WINDOW_SIZE - 2 - it_per_id.start_frame;
+-                sensor_msgs::ChannelFloat32 p_2d;
++                sensor_msgs::msg::ChannelFloat32 p_2d;
+                 p_2d.values.push_back(it_per_id.feature_per_frame[imu_j].point.x());
+                 p_2d.values.push_back(it_per_id.feature_per_frame[imu_j].point.y());
+                 p_2d.values.push_back(it_per_id.feature_per_frame[imu_j].uv.x());
+@@ -443,6 +447,6 @@ void pubKeyframe(const Estimator &estimator)
+                 point_cloud.channels.push_back(p_2d);
+             }
+         }
+-        pub_keyframe_point.publish(point_cloud);
++        pub_keyframe_point->publish(point_cloud);
+     }
+ }
+\ No newline at end of file
+diff --git a/supervins_estimator/src/utility/visualization.h b/supervins_estimator/src/utility/visualization.h
+index d5a82c4..fe8249a 100644
+--- a/supervins_estimator/src/utility/visualization.h
++++ b/supervins_estimator/src/utility/visualization.h
+@@ -17,37 +17,36 @@
+ 
+ #pragma once
+ 
+-#include <ros/ros.h>
+-#include <std_msgs/Header.h>
+-#include <std_msgs/Float32.h>
+-#include <std_msgs/Bool.h>
+-#include <sensor_msgs/Imu.h>
+-#include <sensor_msgs/PointCloud.h>
+-#include <sensor_msgs/Image.h>
+-#include <sensor_msgs/image_encodings.h>
++// ROS 2 (supervins_ros2.patch): rclcpp, tf2_ros and the ROS 2 message headers
++#include <rclcpp/rclcpp.hpp>
++#include <std_msgs/msg/header.hpp>
++#include <std_msgs/msg/float32.hpp>
++#include <std_msgs/msg/bool.hpp>
++#include <sensor_msgs/msg/imu.hpp>
++#include <sensor_msgs/msg/point_cloud.hpp>
++#include <sensor_msgs/msg/image.hpp>
++#include <sensor_msgs/image_encodings.hpp>
+ #include <cv_bridge/cv_bridge.h>
+-#include <nav_msgs/Path.h>
+-#include <nav_msgs/Odometry.h>
+-#include <geometry_msgs/PointStamped.h>
+-#include <visualization_msgs/Marker.h>
+-#include <tf/transform_broadcaster.h>
++#include <nav_msgs/msg/path.hpp>
++#include <nav_msgs/msg/odometry.hpp>
++#include <geometry_msgs/msg/point_stamped.hpp>
++#include <geometry_msgs/msg/pose_stamped.hpp>
++#include <geometry_msgs/msg/transform_stamped.hpp>
++#include <visualization_msgs/msg/marker.hpp>
++#include <tf2_ros/transform_broadcaster.h>
+ #include "CameraPoseVisualization.h"
+ #include <eigen3/Eigen/Dense>
+ #include "../estimator/estimator.h"
+ #include "../estimator/parameters.h"
+ #include <fstream>
+ 
+-extern ros::Publisher pub_odometry;
+-extern ros::Publisher pub_path, pub_pose;
+-extern ros::Publisher pub_cloud, pub_map;
+-extern ros::Publisher pub_key_poses;
+-extern ros::Publisher pub_ref_pose, pub_cur_pose;
+-extern ros::Publisher pub_key;
+-extern nav_msgs::Path path;
+-extern ros::Publisher pub_pose_graph;
++// ROS 2: the ROS 1 file declared more publishers here (pub_pose, pub_cloud, ...) that nothing defined or used
++extern nav_msgs::msg::Path path;
+ extern int IMAGE_ROW, IMAGE_COL;
+ 
+-void registerPub(ros::NodeHandle &n);
++// The publishers (topics ~/odometry, ~/image_track, ... in the node's namespace, as ROS 1's private ones) and
++// the tf broadcaster, on `node`
++void registerPub(const rclcpp::Node::SharedPtr &node);
+ 
+ void pubLatestOdometry(const Eigen::Vector3d &P, const Eigen::Quaterniond &Q, const Eigen::Vector3d &V, double t);
+ 
+@@ -55,22 +54,22 @@ void pubTrackImage(const cv::Mat &imgTrack, const double t);
+ 
+ void printStatistics(const Estimator &estimator, double t);
+ 
+-void pubOdometry(const Estimator &estimator, const std_msgs::Header &header);
++void pubOdometry(const Estimator &estimator, const std_msgs::msg::Header &header);
+ 
+-void pubInitialGuess(const Estimator &estimator, const std_msgs::Header &header);
++void pubInitialGuess(const Estimator &estimator, const std_msgs::msg::Header &header);
+ 
+-void pubKeyPoses(const Estimator &estimator, const std_msgs::Header &header);
++void pubKeyPoses(const Estimator &estimator, const std_msgs::msg::Header &header);
+ 
+-void pubCameraPose(const Estimator &estimator, const std_msgs::Header &header);
++void pubCameraPose(const Estimator &estimator, const std_msgs::msg::Header &header);
+ 
+-void pubPointCloud(const Estimator &estimator, const std_msgs::Header &header);
++void pubPointCloud(const Estimator &estimator, const std_msgs::msg::Header &header);
+ 
+-void pubTF(const Estimator &estimator, const std_msgs::Header &header);
++void pubTF(const Estimator &estimator, const std_msgs::msg::Header &header);
+ 
+ void pubKeyframe(const Estimator &estimator);
+ 
+ void pubRelocalization(const Estimator &estimator);
+ 
+-void pubCar(const Estimator & estimator, const std_msgs::Header &header);
++void pubCar(const Estimator & estimator, const std_msgs::msg::Header &header);
+ 
+-void pubSuperPointDescriptors(Estimator &estimator,  std_msgs::Header header);
++void pubSuperPointDescriptors(Estimator &estimator,  std_msgs::msg::Header header);
+diff --git a/supervins_loop_fusion/COLCON_IGNORE b/supervins_loop_fusion/COLCON_IGNORE
+new file mode 100644
+index 0000000..a1db116
+--- /dev/null
++++ b/supervins_loop_fusion/COLCON_IGNORE
+@@ -0,0 +1 @@
++ROS 1 (catkin) only and not run: SuperVINS ships no SuperPoint vocabulary (issue #30). Skipped by colcon.

@@ -1,0 +1,103 @@
+# Laptop SITL for hover_test: Gazebo Harmonic + PX4 v1.17.0 + uXRCE-DDS agent + QGroundControl.
+# Read by launch/sitl.launch.py. Every key is required.
+
+paths:
+  px4_root: ~/px4_sitl_ws/src/px4_sitl_simulations/firmware/PX4-Autopilot   # PX4 v1.17.0 (this repo's submodule), built once in px4shell: make px4_sitl
+  px4_venv: ~/px4_venv           # PX4's Python, first on PATH for Gazebo and PX4 (as in px4shell)
+  agent: ~/px4_sitl_ws/install/microxrcedds_agent/bin/MicroXRCEAgent
+  qgc: ~/Downloads/QGroundControl-x86_64.AppImage
+
+gazebo:
+  # The world's name: the <world name> inside world_file must be the same.
+  #   orchard_px4   Clearpath's olive orchard, PX4-ready: textured ground, 225 trees ~2 m tall
+  #   default       PX4's empty ground plane (world_file "")
+  #   forest, baylands, walls ...   PX4's other worlds (world_file "")
+  world: orchard_px4
+  # "" = PX4's Tools/simulation/gz/worlds/<world>.sdf; a bare file name = this package's
+  # worlds/ folder; anything else is a path.
+  world_file: orchard_px4.sdf
+  # Folders added to GZ_SIM_RESOURCE_PATH for Gazebo, for the world's model:// URIs. PX4's own
+  # models are always there. orchard_px4 needs Clearpath's meshes. [] for none.
+  resource_paths: [/opt/ros/jazzy/share/clearpath_gz/meshes]
+  gui: true                      # Gazebo window. false = server only
+  verbosity: 1                   # gz sim --verbose, 0 to 4 (PX4 uses 1)
+  ip: 127.0.0.1                  # GZ_IP for Gazebo and PX4; both must use the same
+  nvidia_offload: true           # render on the NVIDIA GPU, as px4shell does
+  world_wait_s: 60               # stop if the world is not running after this long
+
+px4:
+  # Airframe gz_<model>:
+  #   x500        GPS position (the usual PX4 SITL drone)
+  #   x500_flow   GPS off; optical flow + range sensor
+  #   px4vision   Holybro PX4 Vision shape and tuning, GPS position (its model has no flow or range sensor)
+  # With d435i.enabled this is still the airframe, and the Gazebo model the camera is added to.
+  model: x500
+  agent_port: 8888               # uXRCE-DDS UDP port, for PX4 and the agent
+  # Set with px4-param once PX4 has started, on every start. PX4 saves them in
+  # build/px4_sitl_default/rootfs/parameters.bson.
+  # Only parameters that take effect without a reboot.
+  params:
+    NAV_DLL_ACT: 0               # no GCS-loss failsafe, so arming does not wait for QGC
+
+# A D435i-style stereo camera on the drone's front: infra1 / infra2 (greyscale) + its IMU,
+# all stamped with Gazebo's simulation time. The launch builds the Gazebo model
+# <model_name> = px4.model + this camera, spawns it, and PX4 attaches to it (same airframe).
+# PX4-Autopilot isn't changed. Geometry follows realsense-ros: camera_link = infra1.
+d435i:
+  enabled: true                  # false: PX4 spawns the plain px4.model itself
+  model_name: x500_d435i         # Gazebo model name, also the prefix of its gz topics
+  spawn_wait_s: 30               # stop if the spawned model's IMU topic isn't there after this long
+  # camera_link (infra1's optical centre) in base_link (FLU): x y z in m, roll pitch yaw in rad.
+  # 12 cm ahead of the body centre, clear of the props' view. Pitch > 0 tilts it down.
+  mount_xyz_m: [0.12, 0.0, 0.02]
+  # 30 deg down (2026-11-26): level, at 3 m over the orchard, everything was >= 3 m away and
+  # OpenVINS (5 cm stereo, fi_max_baseline 40) triangulated nothing while hovering or turning on
+  # the spot; level also had the front propellers in the top of the image.
+  mount_rpy_rad: [0.0, 0.52, 0.0]
+  infra:                         # both IR cameras: same settings, same rate, same stamps
+    width: 848
+    height: 480
+    hfov_deg: 87.0               # D435i IR field of view: 87 x 58 deg (datasheet)
+    # Each frame must land on an IMU sample: imu.rate_hz / rate_hz must be a whole number
+    # (250 Hz IMU: 25, 31.25, 50 ... Hz). The D435i's own 30 Hz isn't possible with 4 ms steps.
+    rate_hz: 25
+    baseline_m: 0.050            # infra2 is this far to the right of infra1
+    clip_m: [0.1, 100.0]         # render near / far
+    noise_stddev: 0.007          # Gaussian pixel noise as a fraction of full scale (0 = none)
+  imu:                           # the camera's own IMU, not PX4's
+    # The physics step is 4 ms (world max_step_size), so 250 Hz = one sample per step: every
+    # frame then has an IMU sample with exactly its stamp. Must be a whole number of steps.
+    rate_hz: 250
+    offset_xyz_m: [-0.01174, -0.00552, 0.0051]   # from camera_link (realsense2_description nominal)
+    # White noise from your D435i's Allan-variance values (Kalibr units, the commented values in
+    # vio_humble's openvins_realsense/kalibr_imu_chain.yaml); per-sample stddev = density x sqrt(rate).
+    accel_noise_density: 0.0010382453726199955   # m/s^2/sqrt(Hz)
+    gyro_noise_density: 0.00010272083263292572   # rad/s/sqrt(Hz)
+    accel_bias_stddev: 0.0       # constant bias drawn once per axis at start, m/s^2 (no random walk)
+    gyro_bias_stddev: 0.0        # rad/s
+  frames:                        # TF from robot_state_publisher, realsense-ros names
+    parent: base_link            # must be px4_tf's base_link frame (nav2_sitl.yaml px4_tf.frames)
+    prefix: camera               # camera_link, camera_infra1_optical_frame, camera_imu_optical_frame ...
+  # ROS 2 topics from ros_gz_bridge. The camera's are the D435i names that vio_humble's
+  # launches read (openvins_realsense.launch.py bag:=... stereo:=true).
+  ros:
+    infra1_image: /camera/infra1/image_rect_raw
+    infra1_info: /camera/infra1/camera_info      # P has no Tx
+    infra2_image: /camera/infra2/image_rect_raw
+    infra2_info: /camera/infra2/camera_info      # P[3] = -fx * baseline, as realsense-ros
+    imu: /camera/imu
+    ground_truth: /ground_truth/odom             # nav_msgs/Odometry, see ground_truth below
+    clock: true                  # Gazebo's clock on /clock: nodes with use_sim_time, and the bag's sim-time mapping
+  ground_truth:                  # Gazebo's exact pose of the drone (OdometryPublisher in the model)
+    rate_hz: 250                 # = physics rate: one pose per step
+    world_frame: gazebo_world    # the Odometry's frame_id: Gazebo's world (ENU, origin at the spawn point)
+    # The Odometry's child_frame_id: the Gazebo model frame, which is not base_link (base_link is
+    # 0.24 m above it in the x500). The launch resolves where base_link is and publishes
+    # base_link -> model_frame on /tf_static.
+    model_frame: x500_d435i_model
+  check:                         # ros2 run px4_offboard_tests stereo_imu_check --config sitl.yaml
+    report_s: 5.0                # print a report this often
+    settle_s: 0.5                # judge a frame once this much newer data has arrived
+
+qgc:
+  start: true                    # QGroundControl, to watch the modes and take over (Hold / Land)

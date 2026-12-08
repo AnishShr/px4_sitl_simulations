@@ -1,0 +1,619 @@
+diff --git a/ov_core/cmake/ROS2.cmake b/ov_core/cmake/ROS2.cmake
+index b4ed9b7..8a12879 100644
+--- a/ov_core/cmake/ROS2.cmake
++++ b/ov_core/cmake/ROS2.cmake
+@@ -50,6 +50,18 @@ add_library(ov_core_lib SHARED ${LIBRARY_SOURCES} ${LIBRARY_HEADERS})
+ ament_target_dependencies(ov_core_lib rclcpp cv_bridge)
+ target_link_libraries(ov_core_lib ${thirdparty_libraries})
+ target_include_directories(ov_core_lib PUBLIC src/)
++# openvins_letnet.patch (vio_bringup): TrackKLT's LET-NET2 mode (estimator_config.yaml let_model) needs ONNX Runtime,
++# /opt/onnxruntime in the vio_humble image (as let_vins). Without it ov_core builds as stock and let_model stops the run.
++set(ONNXRUNTIME_ROOTDIR "/opt/onnxruntime")
++if (EXISTS "${ONNXRUNTIME_ROOTDIR}/include/onnxruntime_cxx_api.h")
++    message(STATUS "ov_core: LET-NET2 tracking with ONNX Runtime from ${ONNXRUNTIME_ROOTDIR}")
++    target_sources(ov_core_lib PRIVATE src/track/LetNet.cpp)
++    target_compile_definitions(ov_core_lib PRIVATE OV_LETNET)
++    target_include_directories(ov_core_lib PRIVATE "${ONNXRUNTIME_ROOTDIR}/include")
++    target_link_libraries(ov_core_lib "${ONNXRUNTIME_ROOTDIR}/lib/libonnxruntime.so")
++else ()
++    message(STATUS "ov_core: no ONNX Runtime in ${ONNXRUNTIME_ROOTDIR}, no LET-NET2 tracking")
++endif ()
+ install(TARGETS ov_core_lib
+         LIBRARY DESTINATION lib
+         RUNTIME DESTINATION bin
+@@ -58,6 +70,7 @@ install(TARGETS ov_core_lib
+ install(DIRECTORY src/
+         DESTINATION include
+         FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp"
++        PATTERN "LetNet.h" EXCLUDE
+ )
+ ament_export_include_directories(include)
+ ament_export_libraries(ov_core_lib)
+diff --git a/ov_core/src/track/LetNet.cpp b/ov_core/src/track/LetNet.cpp
+new file mode 100644
+index 0000000..259ecae
+--- /dev/null
++++ b/ov_core/src/track/LetNet.cpp
+@@ -0,0 +1,75 @@
++// openvins_letnet.patch (vio_bringup): see LetNet.h
++#include "LetNet.h"
++
++#include <chrono>
++#include <opencv2/imgproc.hpp>
++#include <stdexcept>
++#include <vector>
++
++#include "utils/print.h"
++
++using namespace ov_core;
++
++LetNet::LetNet(const std::string &model_path, const std::string &device, int threads)
++    : env_(ORT_LOGGING_LEVEL_WARNING, "let_net"),
++      memory_info_(Ort::MemoryInfo::CreateCpu(OrtAllocatorType::OrtArenaAllocator, OrtMemType::OrtMemTypeDefault)) {
++  if (device != "cuda" && device != "cpu")
++    throw std::runtime_error("let_device " + device + ": use cuda or cpu");
++  Ort::SessionOptions options;
++  options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
++  if (threads > 0)
++    options.SetIntraOpNumThreads(threads);
++  if (device == "cuda") {
++    OrtCUDAProviderOptions cuda{};
++    cuda.device_id = 0;
++    // the image size is fixed through a run: cuDNN picks its algorithms once, in warmUp
++    cuda.cudnn_conv_algo_search = OrtCudnnConvAlgoSearchExhaustive;
++    cuda.do_copy_in_default_stream = 1;
++    options.AppendExecutionProvider_CUDA(cuda);
++  }
++  session_ = std::make_unique<Ort::Session>(env_, model_path.c_str(), options);
++
++  Ort::AllocatorWithDefaultOptions allocator;
++  if (session_->GetInputCount() != 1 || session_->GetOutputCount() != 1)
++    throw std::runtime_error(model_path + ": not export_letnet2_onnx.py's model (one input, one output)");
++  input_name_ = session_->GetInputNameAllocated(0, allocator).get();
++  output_name_ = session_->GetOutputNameAllocated(0, allocator).get();
++  const std::vector<int64_t> in = session_->GetInputTypeInfo(0).GetTensorTypeAndShapeInfo().GetShape();
++  const std::vector<int64_t> out = session_->GetOutputTypeInfo(0).GetTensorTypeAndShapeInfo().GetShape();
++  if (in.size() != 3 || out.size() != 4 || out[3] != 3)
++    throw std::runtime_error(model_path + ": expected input [1,H,W] and output [1,H,W,3] (export_letnet2_onnx.py's model)");
++  PRINT_INFO("LET-NET2 model %s on %s (%s %s, threads %d)\n", model_path.c_str(), device.c_str(), input_name_.c_str(),
++             output_name_.c_str(), threads);
++}
++
++cv::Mat LetNet::infer(const cv::Mat &gray) {
++  if (gray.type() != CV_8UC1)
++    throw std::runtime_error("LetNet::infer: expects a grey CV_8UC1 image");
++  gray.convertTo(input_, CV_32F); // 0..255
++  const std::vector<int64_t> shape{1, input_.rows, input_.cols};
++  Ort::Value input = Ort::Value::CreateTensor<float>(memory_info_, input_.ptr<float>(), input_.total(), shape.data(), shape.size());
++  const char *in_names[] = {input_name_.c_str()};
++  const char *out_names[] = {output_name_.c_str()};
++  std::vector<Ort::Value> output = session_->Run(Ort::RunOptions{nullptr}, in_names, &input, 1, out_names, 1);
++  const std::vector<int64_t> out_shape = output[0].GetTensorTypeAndShapeInfo().GetShape();
++  if (out_shape.size() != 4 || out_shape[1] != gray.rows || out_shape[2] != gray.cols || out_shape[3] != 3)
++    throw std::runtime_error("LetNet::infer: the model's output isn't [1,H,W,3] for this image");
++  // HWC float -> CV_8UC3 (rounds and saturates)
++  cv::Mat feature;
++  cv::Mat(gray.rows, gray.cols, CV_32FC3, output[0].GetTensorMutableData<float>()).convertTo(feature, CV_8UC3);
++  return feature;
++}
++
++void LetNet::warmUp(int rows, int cols) {
++  if (rows <= 0 || cols <= 0)
++    return;
++  cv::Mat noise(rows, cols, CV_8UC1);
++  cv::randu(noise, 0, 256);
++  auto t0 = std::chrono::steady_clock::now();
++  infer(noise);
++  auto t1 = std::chrono::steady_clock::now();
++  infer(noise);
++  auto t2 = std::chrono::steady_clock::now();
++  PRINT_INFO("LET-NET2 warm-up at %dx%d: first run %.0f ms, then %.1f ms\n", cols, rows,
++             std::chrono::duration<double, std::milli>(t1 - t0).count(), std::chrono::duration<double, std::milli>(t2 - t1).count());
++}
+diff --git a/ov_core/src/track/LetNet.h b/ov_core/src/track/LetNet.h
+new file mode 100644
+index 0000000..3b16901
+--- /dev/null
++++ b/ov_core/src/track/LetNet.h
+@@ -0,0 +1,39 @@
++// openvins_letnet.patch (vio_bringup): LET-NET2 (linyicheng1/LET-NET2) through ONNX Runtime, for TrackKLT's
++// tracker "let": KLT tracks on LET-NET2's 3-channel feature map instead of the grey image. A copy of let_vins'
++// featureTracker/let_net.{h,cpp} (LET-NET2/VINS/VINS-Fusion/vins_estimator/src) in this namespace, with OpenVINS's
++// logging. The model is vio_bringup's export_letnet2_onnx.py output of LET-NET2/weight/letnet2.pth:
++//   input  "image":   float32 [1, H, W], the grey image in 0..255 (any size)
++//   output "feature": float32 [1, H, W, 3] in 0..255, the 3-channel map that cv::calcOpticalFlowPyrLK tracks on
++#ifndef OV_CORE_LET_NET_H
++#define OV_CORE_LET_NET_H
++
++#include <memory>
++#include <onnxruntime_cxx_api.h>
++#include <opencv2/core.hpp>
++#include <string>
++
++namespace ov_core {
++
++class LetNet {
++public:
++  // device: "cuda" (ONNX Runtime's CUDA provider, GPU 0) or "cpu"; threads: CPU threads (0: ONNX Runtime's default)
++  LetNet(const std::string &model_path, const std::string &device, int threads);
++
++  // A grey CV_8UC1 image -> its CV_8UC3 feature map, same size. Not thread safe: one call at a time
++  cv::Mat infer(const cv::Mat &gray);
++
++  // Runs the network on a rows x cols image, so the first frame doesn't pay for the CUDA kernel compilation
++  // (ONNX Runtime 1.22 has no sm_120 kernels: the driver compiles them from PTX) and cuDNN's set-up
++  void warmUp(int rows, int cols);
++
++private:
++  Ort::Env env_;
++  std::unique_ptr<Ort::Session> session_;
++  Ort::MemoryInfo memory_info_;
++  std::string input_name_, output_name_;
++  cv::Mat input_; // CV_32FC1, reused
++};
++
++} // namespace ov_core
++
++#endif /* OV_CORE_LET_NET_H */
+diff --git a/ov_core/src/track/TrackBase.cpp b/ov_core/src/track/TrackBase.cpp
+index e214c23..425dbfe 100644
+--- a/ov_core/src/track/TrackBase.cpp
++++ b/ov_core/src/track/TrackBase.cpp
+@@ -48,6 +48,7 @@ void TrackBase::display_active(cv::Mat &img_out, int r1, int g1, int b1, int r2,
+   {
+     std::lock_guard<std::mutex> lckv(mtx_last_vars);
+     img_last_cache = img_last;
++    display_images(img_last_cache); // openvins_letnet.patch: e.g. LET-NET2's feature maps instead
+     img_mask_last_cache = img_mask_last;
+     pts_last_cache = pts_last;
+   }
+@@ -82,9 +83,12 @@ void TrackBase::display_active(cv::Mat &img_out, int r1, int g1, int b1, int r2,
+   for (auto const &pair : img_last_cache) {
+     // select the subset of the image
+     cv::Mat img_temp;
+-    if (image_new)
+-      cv::cvtColor(img_last_cache[pair.first], img_temp, cv::COLOR_GRAY2RGB);
+-    else
++    if (image_new) {
++      if (img_last_cache[pair.first].channels() == 3)
++        img_temp = img_last_cache[pair.first].clone(); // openvins_letnet.patch: a feature map, drawn on a copy
++      else
++        cv::cvtColor(img_last_cache[pair.first], img_temp, cv::COLOR_GRAY2RGB);
++    } else
+       img_temp = img_out(cv::Rect(max_width * index_cam, 0, max_width, max_height));
+     // draw, loop through all keypoints
+     for (size_t i = 0; i < pts_last_cache[pair.first].size(); i++) {
+@@ -126,6 +130,7 @@ void TrackBase::display_history(cv::Mat &img_out, int r1, int g1, int b1, int r2
+   {
+     std::lock_guard<std::mutex> lckv(mtx_last_vars);
+     img_last_cache = img_last;
++    display_images(img_last_cache); // openvins_letnet.patch: e.g. LET-NET2's feature maps instead
+     img_mask_last_cache = img_mask_last;
+     pts_last_cache = pts_last;
+     ids_last_cache = ids_last;
+@@ -164,9 +169,12 @@ void TrackBase::display_history(cv::Mat &img_out, int r1, int g1, int b1, int r2
+   for (auto const &pair : img_last_cache) {
+     // select the subset of the image
+     cv::Mat img_temp;
+-    if (image_new)
+-      cv::cvtColor(img_last_cache[pair.first], img_temp, cv::COLOR_GRAY2RGB);
+-    else
++    if (image_new) {
++      if (img_last_cache[pair.first].channels() == 3)
++        img_temp = img_last_cache[pair.first].clone(); // openvins_letnet.patch: a feature map, drawn on a copy
++      else
++        cv::cvtColor(img_last_cache[pair.first], img_temp, cv::COLOR_GRAY2RGB);
++    } else
+       img_temp = img_out(cv::Rect(max_width * index_cam, 0, max_width, max_height));
+     // draw, loop through all keypoints
+     for (size_t i = 0; i < ids_last_cache[pair.first].size(); i++) {
+diff --git a/ov_core/src/track/TrackBase.h b/ov_core/src/track/TrackBase.h
+index e0afee1..568a5f6 100644
+--- a/ov_core/src/track/TrackBase.h
++++ b/ov_core/src/track/TrackBase.h
+@@ -191,6 +191,13 @@ protected:
+   /// Master ID for this tracker (atomic to allow for multi-threading)
+   std::atomic<size_t> currid;
+ 
++  /**
++   * @brief openvins_letnet.patch (vio_bringup): the images display_active / display_history draw on, per camera,
++   * called with mtx_last_vars held. The default leaves the grey images (img_last); TrackKLT with LET-NET2 puts its
++   * feature maps (CV_8UC3, what KLT tracks on) in their place. A 3-channel image is drawn on as it is (cloned).
++   */
++  virtual void display_images(std::map<size_t, cv::Mat> &images) {}
++
+   // Timing variables (most children use these...)
+   boost::posix_time::ptime rT1, rT2, rT3, rT4, rT5, rT6, rT7;
+ };
+diff --git a/ov_core/src/track/TrackKLT.cpp b/ov_core/src/track/TrackKLT.cpp
+index d2fe388..b0f6d59 100644
+--- a/ov_core/src/track/TrackKLT.cpp
++++ b/ov_core/src/track/TrackKLT.cpp
+@@ -29,8 +29,42 @@
+ #include "utils/opencv_lambda_body.h"
+ #include "utils/print.h"
+ 
++#ifdef OV_LETNET
++#include "LetNet.h"
++#endif
++
+ using namespace ov_core;
+ 
++void TrackKLT::enable_letnet(const std::string &model_path, const std::string &device, int threads, int rows, int cols) {
++#ifdef OV_LETNET
++  try {
++    letnet = std::make_shared<LetNet>(model_path, device, threads);
++    letnet->warmUp(rows, cols);
++  } catch (const std::exception &e) {
++    PRINT_ERROR(RED "[KLT-EXTRACTOR]: LET-NET2 (%s on %s): %s\n" RESET, model_path.c_str(), device.c_str(), e.what());
++    std::exit(EXIT_FAILURE);
++  }
++  let_report = std::chrono::steady_clock::now();
++  PRINT_INFO("[KLT-EXTRACTOR]: tracking on LET-NET2's feature maps (detection on the grey image)\n");
++#else
++  PRINT_ERROR(RED "[KLT-EXTRACTOR]: let_model %s: ov_core was built without ONNX Runtime (/opt/onnxruntime)\n" RESET,
++              model_path.c_str());
++  std::exit(EXIT_FAILURE);
++#endif
++}
++
++void TrackKLT::display_images(std::map<size_t, cv::Mat> &images) {
++  // openvins_letnet.patch: called with mtx_last_vars held (img_last and img_pyramid_last change together under it).
++  // With LET-NET2 each camera's pyramid is of its feature map (CV_8UC3), so level 0 is the map of img_last
++  if (!letnet)
++    return;
++  for (auto &pair : images) {
++    auto it = img_pyramid_last.find(pair.first);
++    if (it != img_pyramid_last.end() && !it->second.empty() && it->second.at(0).size() == pair.second.size())
++      pair.second = it->second.at(0);
++  }
++}
++
+ void TrackKLT::feed_new_camera(const CameraData &message) {
+ 
+   // Error check that we have all the data
+@@ -46,6 +80,7 @@ void TrackKLT::feed_new_camera(const CameraData &message) {
+   // NOTE: DO NOT PARALLELIZE THESE!
+   // NOTE: These seem to be much slower if you parallelize them...
+   rT1 = boost::posix_time::microsec_clock::local_time();
++  const auto t_front = std::chrono::steady_clock::now();
+   size_t num_images = message.images.size();
+   for (size_t msg_id = 0; msg_id < num_images; msg_id++) {
+ 
+@@ -68,7 +103,19 @@ void TrackKLT::feed_new_camera(const CameraData &message) {
+ 
+     // Extract image pyramid
+     std::vector<cv::Mat> imgpyr;
+-    cv::buildOpticalFlowPyramid(img, imgpyr, win_size, pyr_levels);
++#ifdef OV_LETNET
++    if (letnet) {
++      // openvins_letnet.patch: the pyramid of LET-NET2's map of the raw image (as LET-NET2's own VINS feeds it)
++      const auto t0 = std::chrono::steady_clock::now();
++      cv::Mat feature = letnet->infer(message.images.at(msg_id));
++      const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
++      let_ms += ms;
++      let_ms_max = std::max(let_ms_max, ms);
++      let_images++;
++      cv::buildOpticalFlowPyramid(feature, imgpyr, win_size, pyr_levels);
++    } else
++#endif
++      cv::buildOpticalFlowPyramid(img, imgpyr, win_size, pyr_levels);
+ 
+     // Save!
+     img_curr[cam_id] = img;
+@@ -91,6 +138,23 @@ void TrackKLT::feed_new_camera(const CameraData &message) {
+     PRINT_ERROR(RED "[ERROR]: invalid number of images passed %zu, we only support mono or stereo tracking", num_images);
+     std::exit(EXIT_FAILURE);
+   }
++
++  // openvins_letnet.patch: every 2 s, the tracking time and LET-NET2's share of it (as let_vins' [timing] lines)
++  if (letnet) {
++    const auto now = std::chrono::steady_clock::now();
++    front_ms += std::chrono::duration<double, std::milli>(now - t_front).count();
++    let_frames++;
++    const double window = std::chrono::duration<double>(now - let_report).count();
++    if (window >= 2.0) {
++      PRINT_INFO("[timing] OpenVINS %s: tracking %.1f ms/frame, %d frames in %.1f s (%.1f Hz); LET-NET2 inference %.1f ms/frame = "
++                 "%.1f ms/image (max %.1f) x %.2f images/frame\n",
++                 num_images == 2 && use_stereo ? "stereo" : "mono", front_ms / let_frames, let_frames, window, let_frames / window,
++                 let_ms / let_frames, let_ms / std::max(let_images, 1), let_ms_max, (double)let_images / let_frames);
++      let_ms = let_ms_max = front_ms = 0.0;
++      let_images = let_frames = 0;
++      let_report = now;
++    }
++  }
+ }
+ 
+ void TrackKLT::feed_monocular(const CameraData &message, size_t msg_id) {
+@@ -111,7 +175,7 @@ void TrackKLT::feed_monocular(const CameraData &message, size_t msg_id) {
+     // Detect new features
+     std::vector<cv::KeyPoint> good_left;
+     std::vector<size_t> good_ids_left;
+-    perform_detection_monocular(imgpyr, mask, good_left, good_ids_left);
++    perform_detection_monocular(imgpyr, img, mask, good_left, good_ids_left);
+     // Save the current image and pyramid
+     std::lock_guard<std::mutex> lckv(mtx_last_vars);
+     img_last[cam_id] = img;
+@@ -127,7 +191,7 @@ void TrackKLT::feed_monocular(const CameraData &message, size_t msg_id) {
+   int pts_before_detect = (int)pts_last[cam_id].size();
+   auto pts_left_old = pts_last[cam_id];
+   auto ids_left_old = ids_last[cam_id];
+-  perform_detection_monocular(img_pyramid_last[cam_id], img_mask_last[cam_id], pts_left_old, ids_left_old);
++  perform_detection_monocular(img_pyramid_last[cam_id], img_last[cam_id], img_mask_last[cam_id], pts_left_old, ids_left_old);
+   rT3 = boost::posix_time::microsec_clock::local_time();
+ 
+   // Our return success masks, and predicted new features
+@@ -222,8 +286,8 @@ void TrackKLT::feed_stereo(const CameraData &message, size_t msg_id_left, size_t
+     // Track into the new image
+     std::vector<cv::KeyPoint> good_left, good_right;
+     std::vector<size_t> good_ids_left, good_ids_right;
+-    perform_detection_stereo(imgpyr_left, imgpyr_right, mask_left, mask_right, cam_id_left, cam_id_right, good_left, good_right,
+-                             good_ids_left, good_ids_right);
++    perform_detection_stereo(imgpyr_left, imgpyr_right, img_left, img_right, mask_left, mask_right, cam_id_left, cam_id_right,
++                             good_left, good_right, good_ids_left, good_ids_right);
+     // Save the current image and pyramid
+     std::lock_guard<std::mutex> lckv(mtx_last_vars);
+     img_last[cam_id_left] = img_left;
+@@ -246,9 +310,9 @@ void TrackKLT::feed_stereo(const CameraData &message, size_t msg_id_left, size_t
+   auto pts_right_old = pts_last[cam_id_right];
+   auto ids_left_old = ids_last[cam_id_left];
+   auto ids_right_old = ids_last[cam_id_right];
+-  perform_detection_stereo(img_pyramid_last[cam_id_left], img_pyramid_last[cam_id_right], img_mask_last[cam_id_left],
+-                           img_mask_last[cam_id_right], cam_id_left, cam_id_right, pts_left_old, pts_right_old, ids_left_old,
+-                           ids_right_old);
++  perform_detection_stereo(img_pyramid_last[cam_id_left], img_pyramid_last[cam_id_right], img_last[cam_id_left],
++                           img_last[cam_id_right], img_mask_last[cam_id_left], img_mask_last[cam_id_right], cam_id_left,
++                           cam_id_right, pts_left_old, pts_right_old, ids_left_old, ids_right_old);
+   rT3 = boost::posix_time::microsec_clock::local_time();
+ 
+   // Our return success masks, and predicted new features
+@@ -392,8 +456,8 @@ void TrackKLT::feed_stereo(const CameraData &message, size_t msg_id_left, size_t
+   PRINT_ALL("[TIME-KLT]: %.4f seconds for total\n", (rT6 - rT1).total_microseconds() * 1e-6);
+ }
+ 
+-void TrackKLT::perform_detection_monocular(const std::vector<cv::Mat> &img0pyr, const cv::Mat &mask0, std::vector<cv::KeyPoint> &pts0,
+-                                           std::vector<size_t> &ids0) {
++void TrackKLT::perform_detection_monocular(const std::vector<cv::Mat> &img0pyr, const cv::Mat &img0, const cv::Mat &mask0,
++                                           std::vector<cv::KeyPoint> &pts0, std::vector<size_t> &ids0) {
+ 
+   // Create a 2D occupancy grid for this current image
+   // Note that we scale this down, so that each grid point is equal to a set of pixels
+@@ -491,7 +555,7 @@ void TrackKLT::perform_detection_monocular(const std::vector<cv::Mat> &img0pyr,
+     }
+   }
+   std::vector<cv::KeyPoint> pts0_ext;
+-  Grider_GRID::perform_griding(img0pyr.at(0), mask0_updated, valid_locs, pts0_ext, num_features, grid_x, grid_y, threshold, true);
++  Grider_GRID::perform_griding(img0, mask0_updated, valid_locs, pts0_ext, num_features, grid_x, grid_y, threshold, true);
+ 
+   // Now, reject features that are close a current feature
+   std::vector<cv::KeyPoint> kpts0_new;
+@@ -527,9 +591,10 @@ void TrackKLT::perform_detection_monocular(const std::vector<cv::Mat> &img0pyr,
+   }
+ }
+ 
+-void TrackKLT::perform_detection_stereo(const std::vector<cv::Mat> &img0pyr, const std::vector<cv::Mat> &img1pyr, const cv::Mat &mask0,
+-                                        const cv::Mat &mask1, size_t cam_id_left, size_t cam_id_right, std::vector<cv::KeyPoint> &pts0,
+-                                        std::vector<cv::KeyPoint> &pts1, std::vector<size_t> &ids0, std::vector<size_t> &ids1) {
++void TrackKLT::perform_detection_stereo(const std::vector<cv::Mat> &img0pyr, const std::vector<cv::Mat> &img1pyr, const cv::Mat &img0,
++                                        const cv::Mat &img1, const cv::Mat &mask0, const cv::Mat &mask1, size_t cam_id_left,
++                                        size_t cam_id_right, std::vector<cv::KeyPoint> &pts0, std::vector<cv::KeyPoint> &pts1,
++                                        std::vector<size_t> &ids0, std::vector<size_t> &ids1) {
+ 
+   // Create a 2D occupancy grid for this current image
+   // Note that we scale this down, so that each grid point is equal to a set of pixels
+@@ -629,7 +694,7 @@ void TrackKLT::perform_detection_stereo(const std::vector<cv::Mat> &img0pyr, con
+       }
+     }
+     std::vector<cv::KeyPoint> pts0_ext;
+-    Grider_GRID::perform_griding(img0pyr.at(0), mask0_updated, valid_locs, pts0_ext, num_features, grid_x, grid_y, threshold, true);
++    Grider_GRID::perform_griding(img0, mask0_updated, valid_locs, pts0_ext, num_features, grid_x, grid_y, threshold, true);
+ 
+     // Now, reject features that are close a current feature
+     std::vector<cv::KeyPoint> kpts0_new;
+@@ -805,7 +870,7 @@ void TrackKLT::perform_detection_stereo(const std::vector<cv::Mat> &img0pyr, con
+       }
+     }
+     std::vector<cv::KeyPoint> pts1_ext;
+-    Grider_GRID::perform_griding(img1pyr.at(0), mask1_updated, valid_locs, pts1_ext, num_features, grid_x, grid_y, threshold, true);
++    Grider_GRID::perform_griding(img1, mask1_updated, valid_locs, pts1_ext, num_features, grid_x, grid_y, threshold, true);
+ 
+     // Now, reject features that are close a current feature
+     for (auto &kpt : pts1_ext) {
+diff --git a/ov_core/src/track/TrackKLT.h b/ov_core/src/track/TrackKLT.h
+index f3ed6ea..a08b21d 100644
+--- a/ov_core/src/track/TrackKLT.h
++++ b/ov_core/src/track/TrackKLT.h
+@@ -24,8 +24,12 @@
+ 
+ #include "TrackBase.h"
+ 
++#include <chrono>
++
+ namespace ov_core {
+ 
++class LetNet; // openvins_letnet.patch: LetNet.h (ONNX Runtime), only in TrackKLT.cpp
++
+ /**
+  * @brief KLT tracking of features.
+  *
+@@ -62,6 +66,17 @@ public:
+    */
+   void feed_new_camera(const CameraData &message) override;
+ 
++  /**
++   * @brief openvins_letnet.patch (vio_bringup): KLT tracks on LET-NET2's 3-channel feature map (linyicheng1/LET-NET2)
++   * instead of the grey image, temporally and left to right. New features are still detected on the grey image.
++   * @param model_path export_letnet2_onnx.py's ONNX model
++   * @param device cuda or cpu (ONNX Runtime's execution provider)
++   * @param threads ONNX Runtime CPU threads, 0: its default
++   * @param rows, cols image size for the warm-up run
++   * Stops the program if ov_core was built without ONNX Runtime or the model doesn't load.
++   */
++  void enable_letnet(const std::string &model_path, const std::string &device, int threads, int rows, int cols);
++
+ protected:
+   /**
+    * @brief Process a new monocular image
+@@ -89,8 +104,8 @@ protected:
+    * Will try to always have the "max_features" being tracked through KLT at each timestep.
+    * Passed images should already be grayscaled.
+    */
+-  void perform_detection_monocular(const std::vector<cv::Mat> &img0pyr, const cv::Mat &mask0, std::vector<cv::KeyPoint> &pts0,
+-                                   std::vector<size_t> &ids0);
++  void perform_detection_monocular(const std::vector<cv::Mat> &img0pyr, const cv::Mat &img0, const cv::Mat &mask0,
++                                   std::vector<cv::KeyPoint> &pts0, std::vector<size_t> &ids0);
+ 
+   /**
+    * @brief Detects new features in the current stereo pair
+@@ -110,9 +125,10 @@ protected:
+    * If we have valid tracks, then we have both the keypoint on the left and its matching point in the right image.
+    * Will try to always have the "max_features" being tracked through KLT at each timestep.
+    */
+-  void perform_detection_stereo(const std::vector<cv::Mat> &img0pyr, const std::vector<cv::Mat> &img1pyr, const cv::Mat &mask0,
+-                                const cv::Mat &mask1, size_t cam_id_left, size_t cam_id_right, std::vector<cv::KeyPoint> &pts0,
+-                                std::vector<cv::KeyPoint> &pts1, std::vector<size_t> &ids0, std::vector<size_t> &ids1);
++  void perform_detection_stereo(const std::vector<cv::Mat> &img0pyr, const std::vector<cv::Mat> &img1pyr, const cv::Mat &img0,
++                                const cv::Mat &img1, const cv::Mat &mask0, const cv::Mat &mask1, size_t cam_id_left,
++                                size_t cam_id_right, std::vector<cv::KeyPoint> &pts0, std::vector<cv::KeyPoint> &pts1,
++                                std::vector<size_t> &ids0, std::vector<size_t> &ids1);
+ 
+   /**
+    * @brief KLT track between two images, and do RANSAC afterwards
+@@ -147,6 +163,20 @@ protected:
+   std::map<size_t, std::vector<cv::Mat>> img_pyramid_last;
+   std::map<size_t, cv::Mat> img_curr;
+   std::map<size_t, std::vector<cv::Mat>> img_pyramid_curr;
++
++  /**
++   * @brief openvins_letnet.patch: with LET-NET2, the tracks (trackhist) are drawn on its feature maps, what KLT tracks
++   * on (level 0 of img_pyramid_last), instead of the grey images; without it, nothing changes
++   */
++  void display_images(std::map<size_t, cv::Mat> &images) override;
++
++  // openvins_letnet.patch: LET-NET2 (null: stock KLT on the grey pyramids). With it the pyramids (img_pyramid_*) are
++  // of its feature maps; img_curr / img_last stay the grey images (detection); the drawn tracks are on the maps
++  std::shared_ptr<LetNet> letnet;
++  // its inference time since the last [timing] line
++  double let_ms = 0.0, let_ms_max = 0.0, front_ms = 0.0;
++  int let_images = 0, let_frames = 0;
++  std::chrono::steady_clock::time_point let_report;
+ };
+ 
+ } // namespace ov_core
+diff --git a/ov_msckf/src/core/VioManager.cpp b/ov_msckf/src/core/VioManager.cpp
+index 6a0d7b9..2232c2e 100644
+--- a/ov_msckf/src/core/VioManager.cpp
++++ b/ov_msckf/src/core/VioManager.cpp
+@@ -133,6 +133,13 @@ VioManager::VioManager(VioManagerOptions &params_) : thread_init_running(false),
+     trackFEATS = std::shared_ptr<TrackBase>(new TrackKLT(state->_cam_intrinsics_cameras, init_max_features,
+                                                          state->_options.max_aruco_features, params.use_stereo, params.histogram_method,
+                                                          params.fast_threshold, params.grid_x, params.grid_y, params.min_px_dist));
++    // openvins_letnet.patch (vio_bringup): KLT on LET-NET2's feature maps; warmed up at cam0's tracking size
++    if (!params.let_model.empty()) {
++      auto cam0 = state->_cam_intrinsics_cameras.at(0);
++      int div = params.downsample_cameras ? 2 : 1;
++      std::dynamic_pointer_cast<TrackKLT>(trackFEATS)->enable_letnet(params.let_model, params.let_device, params.let_threads,
++                                                                     cam0->h() / div, cam0->w() / div);
++    }
+   } else {
+     trackFEATS = std::shared_ptr<TrackBase>(new TrackDescriptor(
+         state->_cam_intrinsics_cameras, init_max_features, state->_options.max_aruco_features, params.use_stereo, params.histogram_method,
+diff --git a/ov_msckf/src/core/VioManagerOptions.h b/ov_msckf/src/core/VioManagerOptions.h
+index 0df7d15..99074a7 100644
+--- a/ov_msckf/src/core/VioManagerOptions.h
++++ b/ov_msckf/src/core/VioManagerOptions.h
+@@ -441,6 +441,15 @@ struct VioManagerOptions {
+   /// Frequency we want to track images at (higher freq ones will be dropped)
+   double track_frequency = 20.0;
+ 
++  /// openvins_letnet.patch (vio_bringup): KLT on LET-NET2's feature maps (export_letnet2_onnx.py's ONNX model); "": off
++  std::string let_model = "";
++
++  /// LET-NET2's ONNX Runtime execution provider: cuda or cpu
++  std::string let_device = "cuda";
++
++  /// ONNX Runtime CPU threads for LET-NET2, 0: its default
++  int let_threads = 0;
++
+   /// Parameters used by our feature initialize / triangulator
+   ov_core::FeatureInitializerOptions featinit_options;
+ 
+@@ -482,6 +491,17 @@ struct VioManagerOptions {
+       }
+       parser->parse_config("knn_ratio", knn_ratio);
+       parser->parse_config("track_frequency", track_frequency);
++      parser->parse_config("let_model", let_model, false);
++      parser->parse_config("let_device", let_device, false);
++      parser->parse_config("let_threads", let_threads, false);
++      if (!let_model.empty() && !use_klt) {
++        PRINT_ERROR(RED "VioManager(): let_model needs use_klt: true (LET-NET2's maps are tracked with KLT)\n" RESET);
++        std::exit(EXIT_FAILURE);
++      }
++      if (let_device != "cuda" && let_device != "cpu") {
++        PRINT_ERROR(RED "VioManager(): let_device %s: use cuda or cpu\n" RESET, let_device.c_str());
++        std::exit(EXIT_FAILURE);
++      }
+     }
+     PRINT_DEBUG("FEATURE TRACKING PARAMETERS:\n");
+     PRINT_DEBUG("  - use_stereo: %d\n", use_stereo);
+@@ -499,6 +519,7 @@ struct VioManagerOptions {
+     PRINT_DEBUG("  - hist method: %d\n", (int)histogram_method);
+     PRINT_DEBUG("  - knn ratio: %.3f\n", knn_ratio);
+     PRINT_DEBUG("  - track frequency: %.1f\n", track_frequency);
++    PRINT_DEBUG("  - let model: %s (%s, %d threads)\n", let_model.empty() ? "none" : let_model.c_str(), let_device.c_str(), let_threads);
+     featinit_options.print(parser);
+   }
+ 
+diff --git a/ov_msckf/src/ros/ROS2Visualizer.cpp b/ov_msckf/src/ros/ROS2Visualizer.cpp
+index e91cd74..74c8de2 100644
+--- a/ov_msckf/src/ros/ROS2Visualizer.cpp
++++ b/ov_msckf/src/ros/ROS2Visualizer.cpp
+@@ -476,6 +476,7 @@ void ROS2Visualizer::callback_inertial(const sensor_msgs::msg::Imu::SharedPtr ms
+         auto rT0_1 = boost::posix_time::microsec_clock::local_time();
+         double update_dt = 100.0 * (timestamp_imu_inC - camera_queue.at(0).timestamp);
+         _app->feed_measurement_camera(camera_queue.at(0));
++        last_image_timestamp = camera_queue.at(0).timestamp; // openvins_letnet.patch: trackhist's stamp
+         visualize();
+         camera_queue.pop_front();
+         auto rT0_2 = boost::posix_time::microsec_clock::local_time();
+@@ -657,13 +658,15 @@ void ROS2Visualizer::publish_images() {
+     return;
+ 
+   // Get our image of history tracks
++  // openvins_letnet.patch: stamped with its image's camera time; skipped if another image came in meanwhile
++  const double image_time = last_image_timestamp;
+   cv::Mat img_history = _app->get_historical_viz_image();
+-  if (img_history.empty())
++  if (img_history.empty() || image_time < 0 || image_time != last_image_timestamp)
+     return;
+ 
+   // Create our message
+   std_msgs::msg::Header header;
+-  header.stamp = _node->now();
++  header.stamp = rclcpp::Time(static_cast<int64_t>(std::llround(image_time * 1e9)));
+   header.frame_id = "cam0";
+   sensor_msgs::msg::Image::SharedPtr exl_msg = cv_bridge::CvImage(header, "bgr8", img_history).toImageMsg();
+ 
+diff --git a/ov_msckf/src/ros/ROS2Visualizer.h b/ov_msckf/src/ros/ROS2Visualizer.h
+index a737f80..e346506 100644
+--- a/ov_msckf/src/ros/ROS2Visualizer.h
++++ b/ov_msckf/src/ros/ROS2Visualizer.h
+@@ -22,6 +22,7 @@
+ #ifndef OV_MSCKF_ROS2VISUALIZER_H
+ #define OV_MSCKF_ROS2VISUALIZER_H
+ 
++#include <atomic>
+ #include <geometry_msgs/msg/pose_stamped.hpp>
+ #include <geometry_msgs/msg/pose_with_covariance_stamped.hpp>
+ #include <geometry_msgs/msg/transform_stamped.hpp>
+@@ -195,6 +196,10 @@ protected:
+   double last_visualization_timestamp = 0;
+   double last_visualization_timestamp_image = 0;
+ 
++  // openvins_letnet.patch (vio_bringup): the camera time of the last image fed to the tracker, the stamp of the
++  // trackhist image of it (was the ROS clock at publishing), so it pairs with other images of that frame (live plot)
++  std::atomic<double> last_image_timestamp{-1.0};
++
+   // Our groundtruth states
+   std::map<double, Eigen::Matrix<double, 17, 1>> gt_states;
+ 

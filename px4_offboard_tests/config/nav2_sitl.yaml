@@ -1,0 +1,38 @@
+# Nav2 goal following for the drone in SITL (PX4 v1.17.0, Nav2 Jazzy). Read by
+# launch/nav2.launch.py, and its px4_tf / free_map sections by the px4_tf and
+# free_map nodes. Every key is required.
+#
+# Flow: RViz goal -> Nav2 (plan + Regulated Pure Pursuit) -> cmd_vel -> teleop.py -> PX4 Offboard.
+# Take off with QGC first, then switch to Offboard; the drone keeps that height.
+
+# teleop.py config the launch starts teleop with. Nav2 publishes on its cmd_vel.topic, as
+# Twist or TwistStamped following its cmd_vel.stamped.
+teleop_config: teleop_sitl.yaml
+
+px4_tf:
+  vehicle_odometry_topic: /fmu/out/vehicle_odometry   # no _v suffix in v1.17
+  odom_topic: /odom
+  publish_rate_hz: 50          # TF and odom rate; PX4 sends odometry faster, extra ones are skipped
+  odometry_timeout_s: 0.5      # no PX4 odometry for this long: log an error (TF stops with it)
+  frames:                      # map and odom must match config/nav2/nav2_params.yaml
+    map: map
+    odom: odom
+    base_footprint: base_footprint
+    base_link: base_link
+
+nav2:
+  params_file: nav2/nav2_params.yaml          # relative to this config folder, or a path
+  # A file name is looked up in nav2_bt_navigator's behavior_trees folder; a path is used as given.
+  # This one plans once per goal and replans only if the path becomes blocked: no spin or
+  # back-up recoveries.
+  behavior_tree: navigate_w_replanning_only_if_path_becomes_invalid.xml
+  map_yaml: ""                 # "" = free_map below; or a map_server .yaml (walls the planner avoids)
+
+free_map:                      # the empty map used when nav2.map_yaml is ""
+  topic: /map
+  size_m: 40.0                 # square, centred where PX4's estimator started; goals must be inside
+  resolution_m: 0.05
+
+rviz:
+  start: true
+  config: nav2/drone.rviz      # relative to this config folder, or a path
