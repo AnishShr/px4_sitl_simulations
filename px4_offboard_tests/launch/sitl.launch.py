@@ -599,6 +599,14 @@ def px4(cfg, env, build, world, d435i, model_file):
     bin_dir = os.path.join(build, 'bin')
     rootfs = os.path.join(build, 'rootfs')
     model = str(cfg.get('px4.model'))
+    # PX4 links rootfs/etc to the build's etc on its first run, so after a fresh build it is
+    # missing: make the same link here (PX4 remakes it on every start anyway).
+    etc_link, etc = os.path.join(rootfs, 'etc'), os.path.join(build, 'etc')
+    if not os.path.exists(etc_link) and os.path.isdir(etc):
+        if os.path.islink(etc_link):   # a broken link, e.g. to an older build folder
+            os.unlink(etc_link)
+        os.makedirs(rootfs, exist_ok=True)
+        os.symlink(etc, etc_link)
     require(os.path.join(rootfs, 'etc', 'init.d-posix', 'airframes'), 'PX4 SITL rootfs')
     if not any(re.fullmatch(rf'\d+_gz_{re.escape(model)}', name)
                for name in os.listdir(os.path.join(rootfs, 'etc', 'init.d-posix', 'airframes'))):
