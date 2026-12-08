@@ -141,6 +141,7 @@ Ubuntu 24.04 the script runs pip with `--break-system-packages`, so without an a
 sim launches use this venv (`paths.px4_venv`).
 
 ```bash
+sudo apt install python3.12-venv   # Ubuntu's Python can't make a venv without it (also used for step 7's venv)
 python3 -m venv ~/px4_venv
 source ~/px4_venv/bin/activate
 bash ~/px4_sitl_ws/src/px4_sitl_simulations/firmware/PX4-Autopilot/Tools/setup/ubuntu.sh --no-nuttx   # SITL only: no flight-controller toolchain
