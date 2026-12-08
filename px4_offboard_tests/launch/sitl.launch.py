@@ -684,7 +684,9 @@ def qgc(cfg, env):
     if not cfg.flag('qgc.start'):
         return []
     path = cfg.path_of('paths.qgc')
-    require(path, 'paths.qgc')
+    if not os.path.exists(path):
+        raise RuntimeError(f'QGroundControl (paths.qgc) not found: {path}. Install it (README, step 5), '
+                           f'or set paths.qgc in {cfg.path}')
     qgc_env = {k: v for k, v in env.items()
                if k not in ('__NV_PRIME_RENDER_OFFLOAD', '__GLX_VENDOR_LIBRARY_NAME', 'GZ_IP')}
     if 'DBUS_SESSION_BUS_ADDRESS' in os.environ:

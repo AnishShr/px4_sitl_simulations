@@ -83,6 +83,15 @@ The container's colcon builds `vio_humble_ws` (vio_bringup, OpenVINS, SuperVINS,
 
 ## Installation
 
+Steps 1–5 are common to both simulators. Then add the step for your simulator: 6 for Gazebo, 7 for the AirSim
+worlds, or both. The VIO container (8) is optional and works the same with either.
+
+| You want | Steps |
+|---|---|
+| Gazebo (the orchard, PX4's worlds) | 1–5, then 6 |
+| AirSim worlds (CARLA-Air, LandscapeMountains, Africa_Savannah) | 1–5, then 7 |
+| Live VIO (OpenVINS, SuperVINS, LET-VINS), with either simulator | 8 |
+
 The configs assume these paths (see [Paths the configs use](#paths-the-configs-use) to change them):
 
 | What | Where |
@@ -93,7 +102,7 @@ The configs assume these paths (see [Paths the configs use](#paths-the-configs-u
 | QGroundControl | `~/Downloads/QGroundControl-x86_64.AppImage` |
 | AirSim worlds (only for AirSim worlds) | `~/airsim_sim/envs/` |
 | AirSim Python client (only for AirSim worlds) | `~/airsim_ros_venv` |
-| VIO container | `~/px4_sitl_ws/src/px4_sitl_simulations/vio_humble` (image `vio_humble_sim`) |
+| VIO container (only for VIO) | `~/px4_sitl_ws/src/px4_sitl_simulations/vio_humble` (image `vio_humble_sim`) |
 
 ### 1. ROS 2 Jazzy and build tools
 
@@ -123,11 +132,13 @@ git clone --recursive https://github.com/AnishShr/px4_sitl_simulations.git
 - **After a `git pull`**, run the same `submodule update --init --recursive`, so the submodules move to the commits
   the repo pins.
 
-### 3. PX4 toolchain, Gazebo Harmonic, and the PX4 build
+### 3. PX4 toolchain and the PX4 build
 
-PX4's Python packages go into their own venv, `~/px4_venv`, not the system Python. PX4's setup script (from the
-submodule) installs the compilers, Gazebo Harmonic (from packages.osrfoundation.org) and, with the venv active, PX4's
-Python packages into that venv:
+PX4's setup script (from the submodule) installs the compilers, Gazebo Harmonic (from packages.osrfoundation.org)
+and PX4's Python packages (empy, kconfiglib, pyulog …). The Python packages go into their own venv, `~/px4_venv`. On
+Ubuntu 24.04 the script runs pip with `--break-system-packages`, so without an active venv they would land in
+`~/.local`, where every Python program of yours, ROS 2 nodes included, loads them too. `tools/px4shell.sh` and the
+sim launches use this venv (`paths.px4_venv`).
 
 ```bash
 python3 -m venv ~/px4_venv
@@ -135,6 +146,10 @@ source ~/px4_venv/bin/activate
 bash ~/px4_sitl_ws/src/px4_sitl_simulations/firmware/PX4-Autopilot/Tools/setup/ubuntu.sh --no-nuttx   # SITL only: no flight-controller toolchain
 deactivate
 ```
+
+Only the Gazebo simulations use Gazebo. The script's `--no-sim-tools` would skip it on a machine for AirSim worlds
+only, but that setup isn't tested. PX4 builds its Gazebo bridge only if Gazebo is installed at build time, so
+adding Gazebo later also means rebuilding PX4 from clean.
 
 Build PX4's SITL binary in a shell **without ROS** (a sourced ROS environment can mix its own libraries into the
 build). `tools/px4shell.sh` opens one, with `~/px4_venv` active:
@@ -176,19 +191,21 @@ source ~/px4_sitl_ws/install/setup.bash
 
 ### 5. QGroundControl
 
-QGroundControl (QGC) is the ground station: it shows the drone's mode, arming state and position, and is where you
-take over (Hold, Land). The sim launches start it themselves from `~/Downloads/QGroundControl-x86_64.AppImage`
-(`paths.qgc`; `qgc.start: false` in the sim config skips it). Tested with QGC v5.1.5; the steps follow QGC's
+QGroundControl (QGC) is the ground station, for both simulators. It shows the drone's mode, arming state, position
+and PX4's messages, and it is where you take over by hand (Hold, Land). With `vel_to_rates`, `teleop`, Nav2 and the
+waypoint mission you also arm, take off and switch to Offboard in QGC; the other tools do that themselves. The sim
+launches start QGC from `~/Downloads/QGroundControl-x86_64.AppImage` (`paths.qgc`). Tested with QGC v5.1.5; the steps
+follow QGC's
 [Ubuntu install guide](https://docs.qgroundcontrol.com/Stable_V5.1/en/qgc-user-guide/getting_started/download_and_install.html).
 
-**1. System packages** (once per machine): FUSE for the AppImage and Qt's X11 libraries. The simulations connect
+**5.1 System packages** (once per machine): FUSE for the AppImage and Qt's X11 libraries. The simulations connect
 over UDP only, so QGC's serial-port setup (dialout group, ModemManager) isn't needed.
 
 ```bash
 sudo apt install libfuse2t64 libxcb-xinerama0 libxkbcommon-x11-0 libxcb-cursor0
 ```
 
-**2. Download the AppImage** to the path the configs use, and make it executable:
+**5.2 Download the AppImage** to the path the configs use, and make it executable:
 
 ```bash
 mkdir -p ~/Downloads
@@ -197,14 +214,29 @@ wget -O ~/Downloads/QGroundControl-x86_64.AppImage \
 chmod +x ~/Downloads/QGroundControl-x86_64.AppImage
 ```
 
-**3. Start it once by hand** to check it opens, then close it: `~/Downloads/QGroundControl-x86_64.AppImage`. In the
-simulations, let the launch start it, and don't open a second QGC next to it.
+**5.3 Start it once by hand** to check that it opens, then close it: `~/Downloads/QGroundControl-x86_64.AppImage`.
+In the simulations, let the launch start it, and don't open a second QGC next to it.
 
-**4. Show the Offboard mode.** QGC 5.1 hides it from the flight-mode menu. Most tools here switch PX4 to Offboard
-themselves, but `vel_to_rates` waits for you to pick it in QGC. Click the mode name in the toolbar, expand the panel,
-turn on "Edit Displayed Flight Modes", and tick Offboard.
+**5.4 Show the Offboard mode.** QGC 5.1 hides it from the flight-mode menu. The tools that fly by themselves switch
+PX4 to Offboard on their own, but `vel_to_rates`, `teleop`, Nav2 and the mission wait for you to pick it in QGC.
+Click the mode name in the toolbar, expand the panel, turn on "Edit Displayed Flight Modes", and tick Offboard.
 
-### 6. AirSim worlds (only for CARLA-Air and the AirSim 1.8.1 worlds)
+### 6. Gazebo
+
+Nothing more to install. Step 3 installed Gazebo Harmonic, and step 4 installed Clearpath's meshes for the orchard
+world (`ros-jazzy-clearpath-gz`). To check both:
+
+```bash
+gz sim --versions                                     # 8.x: Harmonic
+ls /opt/ros/jazzy/share/clearpath_gz/meshes/orchard   # the orchard's meshes
+```
+
+`gazebo.nvidia_offload: true` in `px4_offboard_tests/config/sitl.yaml` renders on the NVIDIA GPU of a hybrid-graphics
+laptop. Set it to false on a machine without an NVIDIA GPU.
+
+Then [run it](#gazebo-orchard).
+
+### 7. AirSim worlds (only for CARLA-Air and the AirSim 1.8.1 worlds)
 
 **Worlds.** Each world is a packaged Unreal game: download and unzip. CARLA-Air is 6.4 GB; the AirSim worlds are about
 1 GB each.
@@ -257,13 +289,15 @@ connect (rotor positions, hover thrust 0.42). On every start the launch adds the
 result to `~/Documents/AirSim/settings.json`, the only file CarlaAir.sh reads. A different file already there is
 kept as `settings.json.bak-<time>`.
 
-### 7. The VIO container (`vio_humble_sim`, only for VIO)
+Then [run it](#airsim-worlds-carla-air-towns-landscapemountains-africa_savannah).
+
+### 8. The VIO container (`vio_humble_sim`, only for VIO)
 
 The estimators run in Docker with ROS 2 Humble and the GPU; the simulation stays on the host. The image holds only
 the dependencies. The workspace (`vio_humble/vio_humble_ws`) is mounted into the container and built there, so its
 build stays on the host between containers.
 
-**7.1 Docker, Compose and GPU access** (once per machine). Docker Engine with the Compose plugin, from Docker's apt
+**8.1 Docker, Compose and GPU access** (once per machine). Docker Engine with the Compose plugin, from Docker's apt
 repository ([Docker's guide](https://docs.docker.com/engine/install/ubuntu/)):
 
 ```bash
@@ -294,7 +328,7 @@ sudo systemctl restart docker
 docker run --rm --runtime=nvidia --gpus all ubuntu nvidia-smi    # prints the GPU table from inside a container
 ```
 
-**7.2 Patch the estimators** (host terminal, as your user; once after cloning). OpenVINS, SuperVINS and LET-NET2 are
+**8.2 Patch the estimators** (host terminal, as your user; once after cloning). OpenVINS, SuperVINS and LET-NET2 are
 upstream submodules; this applies `vio_bringup`'s patches to them (the ROS 2 ports, LET-NET2 tracking, timing and
 real-time fixes) in the order `setup.yaml` lists, and adds the LET-NET2 ONNX model:
 
@@ -306,7 +340,7 @@ python3 setup_workspace.py --config setup.yaml        # --dry-run: only print wh
 Running it again does nothing ("patched already"). After a `git pull` that changes a patch, it says which submodule
 to reset, and how.
 
-**7.3 Build the image** (host terminal; once, and again only when the `Dockerfile` changes). It downloads the
+**8.3 Build the image** (host terminal; once, and again only when the `Dockerfile` changes). It downloads the
 Humble base image, CUDA 12.8, cuDNN and ONNX Runtime and compiles Ceres: the image is about 11 GB.
 
 ```bash
@@ -315,7 +349,7 @@ docker compose build
 docker image ls vio_humble_sim    # the result
 ```
 
-**7.4 Build the workspace in the container** (once, and again after changing its sources). Start a container from
+**8.4 Build the workspace in the container** (once, and again after changing its sources). Start a container from
 a host terminal:
 
 ```bash
@@ -333,7 +367,7 @@ exit
 Every new shell in the container sources `install/setup.bash` by itself. The first SuperVINS or LET-VINS start
 compiles the GPU kernels (about 40 s); they are cached in `vio_humble_ws/cuda_cache` for later containers.
 
-**7.5 Windows from the container.** The estimators open a live window (tracking image, top view against the ground
+**8.5 Windows from the container.** The estimators open a live window (tracking image, top view against the ground
 truth). The container's root user needs your X server's permission, once per login session (host terminal):
 
 ```bash
@@ -370,7 +404,7 @@ All of these are in `px4_offboard_tests/config/`. `~` is expanded.
 | `paths.agent` | `~/px4_sitl_ws/install/microxrcedds_agent/bin/MicroXRCEAgent` (built from the submodule) | same |
 | `paths.qgc` | `~/Downloads/QGroundControl-x86_64.AppImage` | same |
 | `gazebo.resource_paths` | `[/opt/ros/jazzy/share/clearpath_gz/meshes]` | `sitl.yaml` |
-| `world.launcher` | see the table in step 6 | `carla_sitl*.yaml` |
+| `world.launcher` | see the table in step 7 | `carla_sitl*.yaml` |
 | `world.settings_profile` | `px4_blacksheep.json` (a bare name: `config/airsim/`) | `carla_sitl*.yaml` |
 | `world.settings_file` | `~/Documents/AirSim/settings.json` (written by the launch) | `carla_sitl*.yaml` |
 | `px4.workdir` | `~/airsim_sim/state/px4` (PX4 parameters and logs in AirSim worlds; created if missing) | `carla_sitl*.yaml` |
@@ -598,6 +632,9 @@ Start T1 (a simulator) first in every case. These run in host terminals.
 config with the right topics and limits. Most launches take `dry_run:=true`, which prints the plan and checks the
 config without flying. Each launch file's docstring lists its arguments.
 
+With `vel_to_rates`, `teleop`, Nav2 and the mission you arm, take off and switch to Offboard in QGC. The other
+tools do that themselves.
+
 **Without the launches:** `tools/examples/offboard_demo.py` (flies a square) and `tools/examples/keyboard_teleop.py`
 (WASD position teleop) are single-file examples for a plain PX4 run (`make px4_sitl gz_x500` in px4shell, in `firmware/PX4-Autopilot`). They need the agent
 (`MicroXRCEAgent udp4 -p 8888`) and QGroundControl; their docstrings show how to start them.
@@ -609,10 +646,12 @@ config without flying. Each launch file's docstring lists its arguments.
 | colcon: `Duplicate package names not supported` (px4_msgs, microxrcedds_agent, px4_offboard_tests) | Something else in `~/px4_sitl_ws/src` provides the same package. Only this repo belongs there. |
 | `package 'px4_msgs' not found`, colcon lists fewer than three packages, or `firmware/PX4-Autopilot` is empty | The repo was cloned without `--recursive`: `git -C ~/px4_sitl_ws/src/px4_sitl_simulations submodule update --init --recursive`, then build again. |
 | `PX4 build (build it once in px4shell ...) not found` | Build PX4 once (step 3): `~/px4_sitl_ws/src/px4_sitl_simulations/tools/px4shell.sh`, then `cd ~/px4_sitl_ws/src/px4_sitl_simulations/firmware/PX4-Autopilot && make px4_sitl`. |
+| `QGroundControl (paths.qgc) not found` | QGC isn't installed at `paths.qgc`: see [step 5](#5-qgroundcontrol). |
+| `PX4 did not arm and switch to Offboard within ...` | PX4 refused to arm: QGC shows why. Usually it wasn't ready yet: wait until QGC says the drone is ready to fly. |
 | `... not found` for a path at launch | A path in the config doesn't exist on this machine: see [Paths the configs use](#paths-the-configs-use). |
 | `gazebo.resource_paths: no folder ...` | Clearpath's meshes are missing: `sudo apt install ros-jazzy-clearpath-gz`. |
 | The AirSim world renders slowly or on the integrated GPU | `world.vulkan_driver` must name the NVIDIA ICD file, with `world.nvidia_offload: true`. |
-| `d435i.airsim_python (the airsim 1.8.1 client) not found` | Make `~/airsim_ros_venv` as in step 6. |
+| `d435i.airsim_python (the airsim 1.8.1 client) not found` | Make `~/airsim_ros_venv` as in step 7. |
 | Offboard missing from QGC's mode menu | QGC 5.1 hides it; see step 5.4. |
 | Teleop slow or jerky, drone keeps stopping | Two `/cmd_vel` publishers, e.g. two twist_keys. Check: `ros2 topic info -v /cmd_vel`. |
 | Keys do nothing | The keyboard terminal isn't focused, or a key went to the simulator's window. |

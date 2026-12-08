@@ -876,6 +876,17 @@ vehicle matters). The plan and the x500 options are in Claude's memory (`carlaai
   - `x500_flow`: GPS off, optical flow plus range sensor.
   - `px4vision`: Holybro PX4 Vision shape and tuning, but GPS position, and its model has no flow or range sensor.
 - **Disarm delay after landing:** 2 s on the SITL x500.
+- **QGC stays in the workflow for both simulators (2026-12-08, user: "the workflow is better when PX4 communicates
+  with it"; README step 5, common to both).** `qgc.start: false` still works, but it isn't documented as a setup and
+  hasn't been flown. Why it would work, from the v1.17 source:
+  - `rcAndDataLinkCheck.cpp`: no GCS blocks arming only if `NAV_DLL_ACT` > 0.
+  - Manual control is a mode requirement (modeCheck), so Offboard, Hold, Takeoff and Land arm without it, and
+    `failsafe.cpp` `_manual_control_lost_at_arming` ignores RC loss for that flight.
+  - Offboard loss without QGC's joystick: the `COM_OBL_RC_ACT` Position fallback has no manual control, so PX4
+    flies Return.
+  - The self-arming tools (hover_test, hover_and_move, rate_*) don't need QGC; vel_to_rates, teleop, Nav2 and the
+    mission do. With `qgc.start: true` and no AppImage, the launch stops and points to README step 5. Readiness
+    without QGC: PX4's "Ready for takeoff!" in T1.
 
 ## CARLA-Air D435i (carla_d435i, 2026-12-07)
 
