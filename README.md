@@ -195,30 +195,19 @@ source ~/px4_sitl_ws/install/setup.bash
 QGroundControl (QGC) is the ground station, for both simulators. It shows the drone's mode, arming state, position
 and PX4's messages, and it is where you take over by hand (Hold, Land). With `vel_to_rates`, `teleop`, Nav2 and the
 waypoint mission you also arm, take off and switch to Offboard in QGC; the other tools do that themselves. The sim
-launches start QGC from `~/Downloads/QGroundControl-x86_64.AppImage` (`paths.qgc`). Tested with QGC v5.1.5; the steps
-follow QGC's
-[Ubuntu install guide](https://docs.qgroundcontrol.com/Stable_V5.1/en/qgc-user-guide/getting_started/download_and_install.html).
+launches start QGC from `~/Downloads/QGroundControl-x86_64.AppImage` (`paths.qgc`). Tested with QGC
+[v5.1.5](https://github.com/mavlink/qgroundcontrol/releases/tag/v5.1.5).
 
-**5.1 System packages** (once per machine): FUSE for the AppImage and Qt's X11 libraries. The simulations connect
-over UDP only, so QGC's serial-port setup (dialout group, ModemManager) isn't needed.
+**5.1 Install it** as in QGC's
+[Ubuntu install guide](https://docs.qgroundcontrol.com/Stable_V5.1/en/qgc-user-guide/getting_started/download_and_install.html):
+its system packages, then the x86_64 AppImage, made executable. Keep the AppImage in `~/Downloads` as
+`QGroundControl-x86_64.AppImage`, the path in the configs' `paths.qgc`, or set `paths.qgc` to where you put it. The
+simulations connect over UDP only, so the guide's serial-port steps (dialout group, ModemManager) can be skipped.
 
-```bash
-sudo apt install libfuse2t64 libxcb-xinerama0 libxkbcommon-x11-0 libxcb-cursor0
-```
-
-**5.2 Download the AppImage** to the path the configs use, and make it executable:
-
-```bash
-mkdir -p ~/Downloads
-wget -O ~/Downloads/QGroundControl-x86_64.AppImage \
-    https://github.com/mavlink/qgroundcontrol/releases/download/v5.1.5/QGroundControl-x86_64.AppImage
-chmod +x ~/Downloads/QGroundControl-x86_64.AppImage
-```
-
-**5.3 Start it once by hand** to check that it opens, then close it: `~/Downloads/QGroundControl-x86_64.AppImage`.
+**5.2 Start it once by hand** to check that it opens, then close it: `~/Downloads/QGroundControl-x86_64.AppImage`.
 In the simulations, let the launch start it, and don't open a second QGC next to it.
 
-**5.4 Show the Offboard mode.** QGC 5.1 hides it from the flight-mode menu. The tools that fly by themselves switch
+**5.3 Show the Offboard mode.** QGC 5.1 hides it from the flight-mode menu. The tools that fly by themselves switch
 PX4 to Offboard on their own, but `vel_to_rates`, `teleop`, Nav2 and the mission wait for you to pick it in QGC.
 Click the mode name in the toolbar, expand the panel, turn on "Edit Displayed Flight Modes", and tick Offboard.
 
@@ -243,8 +232,8 @@ Then [run it](#gazebo-orchard).
 1 GB each.
 
 ```bash
-mkdir -p ~/airsim_sim/downloads ~/airsim_sim/envs
-cd ~/airsim_sim/downloads
+mkdir -p ~/airsim_sim/envs
+cd ~/Downloads
 wget https://huggingface.co/tianlezeng/CarlaAIr-v0.1.7/resolve/main/CarlaAir-v0.1.7.zip
 unzip CarlaAir-v0.1.7.zip -d ~/airsim_sim/envs/CarlaAir-v0.1.7
 # optional, Microsoft AirSim 1.8.1 worlds:
@@ -673,7 +662,7 @@ tools do that themselves.
 | `gazebo.resource_paths: no folder ...` | Clearpath's meshes are missing: `sudo apt install ros-jazzy-clearpath-gz`. |
 | The AirSim world renders slowly or on the integrated GPU | `world.vulkan_driver` must name the NVIDIA ICD file, with `world.nvidia_offload: true`. |
 | `d435i.airsim_python (the airsim 1.8.1 client) not found` | Make `~/airsim_ros_venv` as in step 7. |
-| Offboard missing from QGC's mode menu | QGC 5.1 hides it; see step 5.4. |
+| Offboard missing from QGC's mode menu | QGC 5.1 hides it; see step 5.3. |
 | Teleop slow or jerky, drone keeps stopping | Two `/cmd_vel` publishers, e.g. two twist_keys. Check: `ros2 topic info -v /cmd_vel`. |
 | Keys do nothing | The keyboard terminal isn't focused, or a key went to the simulator's window. |
 | A VIO container sees no topics | It isn't on domain 0, or T1 lacks `FASTDDS_BUILTIN_TRANSPORTS=UDPv4` (no shared memory between root and your user). |
