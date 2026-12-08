@@ -1,10 +1,18 @@
 #!/usr/bin/env python3
 """Several VIO runs' trajectories in one figure, each aligned to the ground truth and labelled with its ATE.
 
-  plot_compare.py --config config/compare_plot_gazebo_live.yaml [--dry-run]
+  plot_compare.py --run-dir <run folder> [<run folder> ...] [--config compare_plot_live.yaml] [--output <png>] [--dry-run]
+  plot_compare.py --config config/compare_plot_carla3.yaml [--dry-run]
 
 No ROS needed (numpy, matplotlib, PyYAML): runs in the vio_humble container or on the host. Every setting is in the
-YAML (see config/compare_plot_gazebo_live.yaml); nothing has a default here.
+YAML; nothing has a default here.
+--run-dir: a live run's folder (live_<date>_<time>_<setup>/, Gazebo or CARLA-Air alike), or several from the same
+flight (one estimator each). The ground truth is the first folder's gt.txt; every other TUM file in the folders is a
+run (openvins.txt, supervins.txt, letvins.txt ...; not gt.txt, *timing*.txt or *_summary.txt). The settings, the
+labels and colours per estimator (by file name) and the output and title templates come from --config, by default
+config/compare_plot_live.yaml next to this script. The run folders are root's on the host (the container wrote
+them): run it in the container, or give --output a path of yours.
+--config alone: the files are named in the YAML (folder, ground_truth, runs), as in config/compare_plot_carla3.yaml.
 Per run: its poses are matched with the ground-truth pose nearest in time (within max_dt), the SE(3) (or Sim(3), align)
 transform that fits them best (Umeyama, as evo_ape -a and record_poses.py) is applied to its whole trajectory, and
 the ATE is the RMSE of the position errors after it. The ground truth is drawn over the time all runs cover.
@@ -28,8 +36,13 @@ import numpy as np
 import yaml
 
 NAME = "plot_compare"
-KEYS = {"folder": str, "ground_truth": str, "output": str, "title": str, "align": str, "max_dt": float,
-        "panels": list, "ate_bars": str, "dpi": int, "show": bool, "runs": list}
+KEYS = {"output": str, "title": str, "align": str, "max_dt": float, "panels": list, "ate_bars": str, "dpi": int,
+        "show": bool}
+FILE_KEYS = {"folder": str, "ground_truth": str, "runs": list}  # --config alone: the files named in the YAML
+DIR_KEYS = {"estimators": dict}                                    # --run-dir: the files found in the folders
+LIVE_CONFIG = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "config",
+                           "compare_plot_live.yaml")
+NOT_RUNS = ("gt.txt",)  # with *timing*.txt and *_summary.txt: the other text files of a live run's folder
 PANELS = ("top", "side", "height", "ate")
 # yellow, blue, red, pink, brown, then more; the runs thin, the ground truth thick black
 COLORS = ["#E6B800", "#1F5FD6", "#D62728", "#E377C2", "#8C564B", "#17BECF", "#2CA02C", "#7F7F7F"]
@@ -42,10 +55,12 @@ def fail(msg):
     sys.exit("%s: %s" % (NAME, msg))
 
 
-def load_config(path):
+def load_config(path, from_dirs):
+    if not os.path.isfile(path):
+        fail("%s: no such config" % path)
     with open(path) as f:
         cfg = yaml.safe_load(f)
-    for k, kind in KEYS.items():
+    for k, kind in dict(KEYS, **(DIR_KEYS if from_dirs else FILE_KEYS)).items():
         if k not in cfg:
             fail("%s: no %s" % (path, k))
         if kind is float and isinstance(cfg[k], int):
@@ -59,11 +74,60 @@ def load_config(path):
     bad = [p for p in cfg["panels"] if p not in PANELS]
     if bad or not cfg["panels"]:
         fail("panels %s: some of %s" % (cfg["panels"], ", ".join(PANELS)))
+    if from_dirs:
+        for name, e in cfg["estimators"].items():
+            if not isinstance(e, dict) or "label" not in e or "color" not in e:
+                fail("%s: estimators.%s needs label and color" % (path, name))
+        return cfg
     if not cfg["runs"]:
         fail("no runs")
     for i, r in enumerate(cfg["runs"]):
         if not isinstance(r, dict) or "label" not in r or "trajectory" not in r:
             fail("run %d: needs label and trajectory" % (i + 1))
+    return cfg
+
+
+def is_tum(path):
+    """True if the first data line of `path` has TUM's 8 numbers"""
+    with open(path) as f:
+        for line in f:
+            if line.strip() and not line.lstrip().startswith("#"):
+                try:
+                    return len([float(v) for v in line.split()]) == 8
+                except ValueError:
+                    return False
+    return False
+
+
+def from_run_dirs(cfg, dirs, output):
+    """Fills folder, ground_truth, runs, output and title of cfg from live run folders: the ground truth is the first
+    folder's gt.txt, the runs every other TUM file in them (labels and colours from estimators, by file name)"""
+    dirs = [os.path.abspath(os.path.expanduser(d.rstrip("/"))) for d in dirs]
+    for d in dirs:
+        if not os.path.isdir(d):
+            fail("%s: no such folder" % d)
+    if not os.path.isfile(os.path.join(dirs[0], "gt.txt")):
+        fail("%s: no gt.txt (the live launch writes it with gt:=; the ground truth comes from the first folder)" % dirs[0])
+    runs, used = [], set()
+    for d in dirs:
+        for name in sorted(os.listdir(d)):
+            stem, ext = os.path.splitext(name)
+            if ext != ".txt" or name in NOT_RUNS or "timing" in stem or stem.endswith("_summary"):
+                continue
+            if not is_tum(os.path.join(d, name)):
+                print("%s: %s isn't a TUM file (t x y z qx qy qz qw): left out" % (NAME, os.path.join(d, name)))
+                continue
+            e = cfg["estimators"].get(stem, {"label": stem, "color": COLORS[len(runs) % len(COLORS)]})
+            label = e["label"] + (" (%s)" % os.path.basename(d) if len(dirs) > 1 and e["label"] in used else "")
+            used.add(e["label"])
+            runs.append({"label": label, "trajectory": os.path.join(d, name), "color": e["color"]})
+    if not runs:
+        fail("no estimator file (TUM .txt besides gt.txt) in %s" % ", ".join(dirs))
+    names = {"run": os.path.basename(dirs[0]), "run_dir": dirs[0]}
+    cfg.update(folder=dirs[0], ground_truth="gt.txt", runs=runs,
+               output=output or cfg["output"].format(**names), title=cfg["title"].format(**names))
+    print("%s: ground truth %s; runs: %s" % (NAME, os.path.join(dirs[0], "gt.txt"),
+                                             ", ".join("%s (%s)" % (r["label"], r["trajectory"]) for r in runs)))
     return cfg
 
 
@@ -142,10 +206,20 @@ def legend(r, se3_only):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--config", required=True)
+    ap.add_argument("--run-dir", nargs="+", metavar="FOLDER",
+                    help="live run folder(s): gt.txt and the estimators' files are taken from them")
+    ap.add_argument("--config", help="the settings; with --run-dir by default " + LIVE_CONFIG)
+    ap.add_argument("--output", help="with --run-dir: the figure's path instead of the config's output template")
     ap.add_argument("--dry-run", action="store_true", help="check the files and print the ATEs, write nothing")
     a = ap.parse_args()
-    cfg = load_config(a.config)
+    if a.run_dir:
+        cfg = from_run_dirs(load_config(os.path.expanduser(a.config or LIVE_CONFIG), True), a.run_dir, a.output)
+    elif a.config:
+        if a.output:
+            ap.error("--output only with --run-dir (the config names the output)")
+        cfg = load_config(a.config, False)
+    else:
+        ap.error("give --run-dir (a live run's folder) or --config")
 
     gt = load_tum(resolve(cfg, cfg["ground_truth"]))
     runs = []
@@ -251,6 +325,9 @@ def main():
     fig.tight_layout(rect=(0, 0.045 * rows + 0.02, 1, 0.96))
     out = resolve(cfg, cfg["output"])
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    if not os.access(os.path.dirname(os.path.abspath(out)), os.W_OK):
+        fail("can't write %s (the run folders are root's on the host): run it in the container, or give --output "
+             "a path of yours" % out)
     fig.savefig(out, dpi=cfg["dpi"])
     table = os.path.splitext(out)[0] + ".txt"
     with open(table, "w") as f:

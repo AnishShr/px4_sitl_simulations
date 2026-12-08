@@ -193,53 +193,38 @@ ls $R/live_<stamp>_*/                    # a run's files
 cat $R/live_<stamp>_*/*_summary.txt      # the numbers only
 ```
 
-### 2. Point the plot config at it
+### 2. Plot it
 
-Edit `~/px4_sitl_ws/src/px4_sitl_simulations/vio_humble/vio_humble_ws/src/vio_bringup/config/compare_plot_gazebo_live.yaml`: replace each
-`YYYYMMDD_HHMMSS` with that run's stamp, and set the title. The paths are relative to `folder`, the results folder
-above.
-
-```yaml
-ground_truth: live_<stamp>_ov_stereo_klt/gt.txt
-output: ~/px4_sitl_ws/src/px4_sitl_simulations/vio_humble/data/sim/live_plots/live_<stamp>.png
-title: "Gazebo orchard live, <date time>"
-runs:
-  - {label: "OpenVINS",  trajectory: live_<stamp>_ov_stereo_klt/openvins.txt,  color: "#E377C2"}  # pink
-  - {label: "SuperVINS", trajectory: live_<stamp2>_stereo/supervins.txt,       color: "#8C564B"}  # brown
-  - {label: "LET-VINS",  trajectory: live_<stamp3>_letvins_stereo/letvins.txt, color: "#D62728"}  # red
-```
-
-- **Runs:** keep one `runs:` line per estimator you ran; delete the others.
-- **Ground truth with several estimators on one flight:** each wrote its own `gt.txt` of the same ground truth. Use
-  the one from the estimator started first and stopped last, since it covers the whole flight.
-- **Unchanged settings:**
-  - `align: se3` fits each run to the ground truth (Umeyama).
-  - `panels: [top]` and `ate_bars: se3` give the top view only, with ATE and max error in the legend.
-  - `show: true` opens the figure after saving.
-
-### 3. Plot (host terminal, not the container)
+Give the script the run's folder: it takes `gt.txt` and every estimator file (`openvins.txt`, `supervins.txt`,
+`letvins.txt` …) from it, the same for Gazebo and the AirSim worlds. Run it in the container, where the run folders
+are writable: the figure goes into the run's folder as `plot.png`, with the ATE table as `plot.txt`.
 
 ```bash
-P=~/px4_sitl_ws/src/px4_sitl_simulations/vio_humble/vio_humble_ws/src/vio_bringup
-python3 $P/scripts/plot_compare.py --config $P/config/compare_plot_gazebo_live.yaml --dry-run   # check: files, overlap, ATE table
-python3 $P/scripts/plot_compare.py --config $P/config/compare_plot_gazebo_live.yaml
+docker exec -it vio_humble_sim bash        # host terminal: a shell in the running container (or start one as in T2)
 ```
 
-The second command does three things:
-- writes the PNG at `output`;
-- writes an ATE table (`.txt`) next to it: SE(3) and Sim(3) ATE, max error, scale;
-- opens the figure in a window. The script ends when you close it.
+Inside the container:
+
+```bash
+P=~/vio_humble_ws/src/vio_bringup/scripts/plot_compare.py
+python3 $P --run-dir /root/data/live/results/live_<stamp>_<setup> --dry-run   # check: files, overlap, ATE table
+python3 $P --run-dir /root/data/live/results/live_<stamp>_<setup>
+```
+
+- **Several estimators on one flight:** give all their folders, `--run-dir <first> <second> …`, in one figure. The
+  ground truth is the first folder's `gt.txt`: put first the estimator started first and stopped last.
+- **On the host instead:** the run folders are root's there, so give the figure a path of yours:
+  `--output ~/vio_plots/<name>.png`.
+- **Settings** (alignment, panels, labels and colours per estimator, the output and title templates) are in
+  `vio_bringup/config/compare_plot_live.yaml`, shared by both simulators. `--config <yaml>` uses another file.
+- The second command also opens the figure in a window; the script ends when you close it.
 
 ### Ground-truth note
 
-The live recorder compares each estimator's IMU pose with `/ground_truth/odom`, which is the model frame:
-- base_link is 0.24 m above the model frame;
-- the camera IMU is about 0.11 m ahead of it and 0.27 m above it.
-
-The SE(3) fit absorbs the constant part. The ~0.11 m horizontal part turns with the heading, so turns can add up to
-~0.1–0.2 m to the live ATE. That matters here, where good runs are at 0.1–0.3 m.
-
-For exact numbers, use the recorded-bag path below, which moves the ground truth to the IMU.
+`/ground_truth/odom` is Gazebo's pose of the model frame (0.24 m below base_link, body axes). The live launches turn
+it into the IMU's pose (`camera_imu_optical_frame`) through `/tf_static` before plotting and recording, so `gt.txt`
+and each estimator's file are the same body's pose. Runs recorded before that fix (2026-12-08) have the model
+frame's `gt.txt`: their SE(3) ATE is still usable, their anchored numbers are not.
 
 ## Exact evaluation: record a bag, run VIO on it
 

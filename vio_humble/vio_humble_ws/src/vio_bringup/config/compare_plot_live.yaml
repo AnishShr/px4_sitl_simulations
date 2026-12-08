@@ -1,0 +1,25 @@
+# plot_compare.py --run-dir: the settings for any live run's folder, Gazebo or CARLA-Air alike. The folder gives the
+# files: its gt.txt is the ground truth (the IMU's pose, recorded by the live launch with gt:=/ground_truth/odom),
+# and every other TUM file in it (openvins.txt, supervins.txt, letvins.txt ...) is a run. Several folders of the same
+# flight (one estimator each) go in one figure: the ground truth from the first.
+#   in the container:  python3 ~/vio_humble_ws/src/vio_bringup/scripts/plot_compare.py \
+#                          --run-dir /root/data/live/results/live_<date>_<time>_<setup> [--dry-run]
+#   on the host (the run folders are root's, so give the figure a path of yours):
+#     python3 ~/px4_sitl_ws/src/px4_sitl_simulations/vio_humble/vio_humble_ws/src/vio_bringup/scripts/plot_compare.py \
+#         --run-dir ~/px4_sitl_ws/src/px4_sitl_simulations/vio_humble/data/live/results/live_<date>_<time>_<setup> \
+#         --output ~/vio_plots/<name>.png
+
+output: "{run_dir}/plot.png"   # {run_dir}: the first folder, {run}: its name; the table goes next to it (.txt)
+title: "{run}"
+align: se3          # anchor: every run starts on the ground truth's first pose, no fit; se3, sim3: fitted; anchor_yaw: position + yaw only
+max_dt: 0.01        # s: a pose is matched with the ground-truth pose nearest in time (GT: Gazebo 250 Hz, CARLA-Air 111 Hz)
+panels: [top]       # some of top, side, height, ate; the ATE is in the legend
+ate_bars: se3       # SE(3) only
+dpi: 150
+show: true          # also open the figure in a window after saving (needs a display)
+
+estimators:         # by file name (without .txt); a file not listed gets its name as the label and a free colour
+  openvins:  {label: "OpenVINS",  color: "#E377C2"}   # pink
+  supervins: {label: "SuperVINS", color: "#8C564B"}   # brown
+  letvins:   {label: "LET-VINS",  color: "#D62728"}   # red
+  vinsfusion: {label: "VINS-Fusion", color: "#1F5FD6"} # blue (letvins_realsense.launch.py flow_type:=0)

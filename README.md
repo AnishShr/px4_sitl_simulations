@@ -623,15 +623,31 @@ Each live VIO launch writes its files into a folder of its own, `live_<stamp>_<s
 | `timing.txt` | the estimator's per-frame timing |
 | `ov/` or `vins*.yaml`, `vins_out/` | the estimator's config, written at the start |
 
-To plot the estimate against the ground truth, set the run's file names in
-`vio_humble/vio_humble_ws/src/vio_bringup/config/compare_plot_gazebo_live.yaml` (or `compare_plot_carla_live.yaml`),
-then on the host (not in the container; the script needs only numpy, matplotlib and PyYAML):
+To plot the estimate against the ground truth:
+
+Give the script the run's folder: it takes `gt.txt` and every estimator file (`openvins.txt`, `supervins.txt`,
+`letvins.txt` …) from it, the same for Gazebo and the AirSim worlds. Run it in the container, where the run folders
+are writable: the figure goes into the run's folder as `plot.png`, with the ATE table as `plot.txt`.
 
 ```bash
-P=~/px4_sitl_ws/src/px4_sitl_simulations/vio_humble/vio_humble_ws/src/vio_bringup
-python3 $P/scripts/plot_compare.py --config $P/config/compare_plot_gazebo_live.yaml --dry-run   # checks files and overlap
-python3 $P/scripts/plot_compare.py --config $P/config/compare_plot_gazebo_live.yaml
+docker exec -it vio_humble_sim bash        # host terminal: a shell in the running container (or start one as in T2)
 ```
+
+Inside the container:
+
+```bash
+P=~/vio_humble_ws/src/vio_bringup/scripts/plot_compare.py
+python3 $P --run-dir /root/data/live/results/live_<stamp>_<setup> --dry-run   # check: files, overlap, ATE table
+python3 $P --run-dir /root/data/live/results/live_<stamp>_<setup>
+```
+
+- **Several estimators on one flight:** give all their folders, `--run-dir <first> <second> …`, in one figure. The
+  ground truth is the first folder's `gt.txt`: put first the estimator started first and stopped last.
+- **On the host instead:** the run folders are root's there, so give the figure a path of yours:
+  `--output ~/vio_plots/<name>.png`.
+- **Settings** (alignment, panels, labels and colours per estimator, the output and title templates) are in
+  `vio_bringup/config/compare_plot_live.yaml`, shared by both simulators. `--config <yaml>` uses another file.
+- The second command also opens the figure in a window; the script ends when you close it.
 
 The runbooks have the details:
 
