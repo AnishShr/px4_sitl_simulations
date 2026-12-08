@@ -328,6 +328,26 @@ sudo systemctl restart docker
 docker run --rm --runtime=nvidia --gpus all ubuntu nvidia-smi    # prints the GPU table from inside a container
 ```
 
+**The container's CUDA and the host's.** They don't interfere, in either direction. The container uses only the
+host's NVIDIA driver:
+
+- **In the image:** CUDA 12.8 runtime libraries, cuDNN 9 and ONNX Runtime 1.22, in `/usr/local/cuda-12.8` and
+  `/opt/onnxruntime`. The image's `PATH` and `LD_LIBRARY_PATH` apply only to processes inside the container. Nothing
+  is installed on the host.
+- **Host to container:** Docker passes only the variables listed in `docker-compose.yml` (`ROS_DOMAIN_ID`,
+  `ROS_LOCALHOST_ONLY`, `DISPLAY`, `QT_X11_NO_MITSHM`, `CUDA_CACHE_*`). A CUDA toolkit on the host, with its `PATH`
+  and `LD_LIBRARY_PATH`, never reaches the container. The tested laptop has CUDA 13.2 in `/usr/local/cuda`.
+- **Shared:** the NVIDIA driver. The Container Toolkit mounts the host's driver library (`libcuda.so`) into the
+  container at start. A driver runs programs built for its own CUDA version or older, so the only requirement is a
+  host driver new enough for CUDA 12.8: 570 or later (`nvidia-smi` shows it). The tested laptop has driver 595
+  (CUDA 13.2).
+- **Changed on the host:** only Docker's `/etc/docker/daemon.json`, where `nvidia-ctk` adds the `nvidia` runtime.
+- **GPU compile cache:** the container's cache is in `vio_humble_ws/cuda_cache` (`CUDA_CACHE_PATH`), apart from the
+  host's own `~/.nv/ComputeCache`.
+
+So the host's CUDA toolkit can be updated, or several versions kept, without touching the container. Only a driver
+older than 570 would break it.
+
 **8.2 Patch the estimators** (host terminal, as your user; once after cloning). OpenVINS, SuperVINS and LET-NET2 are
 upstream submodules; this applies `vio_bringup`'s patches to them (the ROS 2 ports, LET-NET2 tracking, timing and
 real-time fixes) in the order `setup.yaml` lists, and adds the LET-NET2 ONNX model:
