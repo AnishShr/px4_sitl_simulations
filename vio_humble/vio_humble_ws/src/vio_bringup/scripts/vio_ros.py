@@ -3,6 +3,7 @@
   LateSubscriber  subscribes to a topic once it has a publisher, with the publisher's message type and reliability
   PoseSubscriber  that for a pose topic (PoseStamped, Odometry, PoseWithCovarianceStamped), so it takes SuperVINS's
                   odometry, OpenVINS's poseimu and a ground-truth odometry alike, from a bag or live
+  ImuGroundTruth  a ground-truth pose topic as the IMU's pose (an Odometry's child frame -> the IMU's, /tf_static)
   ground_truth    the gt launch arg: "" (none), a TUM file (t x y z qx qy qz qw, e.g. sim_bag_to_gt's gt_imu.txt) or a
                   pose topic
   time_offset     the time_offset param: seconds, or a SuperVINS config's path for its td
@@ -16,10 +17,10 @@ import re
 import time
 
 import numpy as np
-from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
+from geometry_msgs.msg import Pose, PoseStamped, PoseWithCovarianceStamped
 from nav_msgs.msg import Odometry
 from rclpy.clock import Clock, ClockType
-from rclpy.qos import QoSProfile, ReliabilityPolicy
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 
 POSE_TYPES = {"geometry_msgs/msg/PoseStamped": PoseStamped, "nav_msgs/msg/Odometry": Odometry,
               "geometry_msgs/msg/PoseWithCovarianceStamped": PoseWithCovarianceStamped}  # the last: OpenVINS's poseimu
@@ -72,6 +73,127 @@ class PoseSubscriber(LateSubscriber):
 
     def on_message(self, msg):
         self.on_pose(stamp_sec(msg.header.stamp), msg.pose if isinstance(msg, PoseStamped) else msg.pose.pose)
+
+
+class ImuGroundTruth:
+    """callback(t [s], pose) for each message of the ground-truth pose topic `topic`, as the IMU's pose: the estimators
+    give the IMU's pose, and a simulator's ground truth is often another body frame's (Gazebo's /ground_truth/odom:
+    the x500_d435i_model frame, 0.24 m below base_link, FLU; the IMU: camera_imu_optical_frame, optical axes, the
+    camera's tilt). An Odometry's child_frame_id is that body frame; the IMU's frame is the header frame_id of
+    `imu_topic`'s messages; /tf_static links the two (both up to a common root frame), so the pose becomes
+    T_world_imu = T_world_child * T_child_imu. Poses that arrive before both frames and the link are known are kept
+    and given out once they are. A ground truth that is already the IMU's (child = the IMU's frame, or linked by an
+    identity, as CARLA-Air's base_link and imu_link) comes out unchanged. A PoseStamped or
+    PoseWithCovarianceStamped has no child frame: used as it is (it must be the IMU's pose), with a warning."""
+
+    def __init__(self, node, topic, callback, imu_topic="/camera/imu", depth=1000):
+        from sensor_msgs.msg import Imu
+        from tf2_msgs.msg import TFMessage
+        self.node, self.topic, self.imu_topic, self.on_pose = node, topic, imu_topic, callback
+        self.tree, self.imu_frame, self.child, self.T_child_imu = {}, None, None, None
+        self.pending, self.warned, self.plain = [], 0.0, False
+        self.gt_sub = LateSubscriber(node, topic, POSE_TYPES, self.on_message, depth)
+        self.imu_sub = LateSubscriber(node, imu_topic, {"sensor_msgs/msg/Imu": Imu}, self.on_imu, 10)
+        self.tf_sub = node.create_subscription(TFMessage, "/tf_static", self.on_tf, QoSProfile(
+            depth=100, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+
+    def on_imu(self, msg):
+        if self.imu_frame is None:
+            self.imu_frame = msg.header.frame_id
+            self.node.destroy_subscription(self.imu_sub.sub)  # only its frame was needed
+            self.resolve()
+
+    def on_tf(self, msg):
+        for t in msg.transforms:
+            self.tree[t.child_frame_id] = (t.header.frame_id, transform_matrix(t.transform))
+        self.resolve()
+
+    def resolve(self):
+        """T_child_imu once the ground truth's body frame, the IMU's frame and a /tf_static link are known; then the
+        kept poses go out"""
+        if self.T_child_imu is not None or self.child is None or self.imu_frame is None:
+            return
+        root_c, T_root_child = frame_pose(self.child, self.tree)
+        root_i, T_root_imu = frame_pose(self.imu_frame, self.tree)
+        if root_c != root_i:
+            return  # /tf_static isn't complete yet (each broadcaster's message comes on its own)
+        self.T_child_imu = np.linalg.inv(T_root_child) @ T_root_imu
+        R, p = self.T_child_imu[:3, :3], self.T_child_imu[:3, 3]
+        self.node.get_logger().info(
+            "ground truth %s: the pose of %s, given as the IMU's (%s) through /tf_static: IMU at (%.3f, %.3f, %.3f) m "
+            "in %s, turned %.1f deg" % (self.topic, self.child, self.imu_frame, *p, self.child,
+                                        np.degrees(np.arccos(np.clip((np.trace(R) - 1) / 2, -1.0, 1.0)))))
+        for t, T in self.pending:
+            self.emit(t, T)
+        self.pending = []
+
+    def emit(self, t, T_world_child):
+        T = T_world_child @ self.T_child_imu
+        pose = Pose()
+        pose.position.x, pose.position.y, pose.position.z = (float(v) for v in T[:3, 3])
+        q = matrix_quat(T[:3, :3])
+        pose.orientation.x, pose.orientation.y, pose.orientation.z, pose.orientation.w = (float(v) for v in q)
+        self.on_pose(t, pose)
+
+    def on_message(self, msg):
+        t = stamp_sec(msg.header.stamp)
+        if not isinstance(msg, Odometry):
+            if not self.plain:
+                self.plain = True
+                self.node.get_logger().warning("ground truth %s has no child frame (not an Odometry): used as it is, "
+                                               "so it must be the IMU's pose" % self.topic)
+            self.on_pose(t, msg.pose if isinstance(msg, PoseStamped) else msg.pose.pose)
+            return
+        if self.child is None:
+            self.child = msg.child_frame_id
+            self.resolve()
+        elif msg.child_frame_id != self.child:
+            raise RuntimeError("ground truth %s: child_frame_id changed from %s to %s"
+                               % (self.topic, self.child, msg.child_frame_id))
+        p, q = msg.pose.pose.position, msg.pose.pose.orientation
+        T = np.eye(4)
+        T[:3, :3] = quat_matrix(np.array([q.x, q.y, q.z, q.w]))
+        T[:3, 3] = [p.x, p.y, p.z]
+        if self.T_child_imu is not None:
+            self.emit(t, T)
+            return
+        self.pending.append((t, T))
+        if time.monotonic() - self.warned > 5.0:
+            self.warned = time.monotonic()
+            self.node.get_logger().warning(
+                "ground truth %s: %d pose(s) kept until they can be given as the IMU's: %s" % (
+                    self.topic, len(self.pending),
+                    "waiting for a message on %s (the IMU's frame)" % self.imu_topic if self.imu_frame is None else
+                    "/tf_static doesn't link %s (the ground truth's body) and %s (the IMU) yet"
+                    % (self.child, self.imu_frame)))
+
+
+def transform_matrix(tf):
+    """4x4 matrix of a geometry_msgs/Transform"""
+    q, t = tf.rotation, tf.translation
+    T = np.eye(4)
+    T[:3, :3] = quat_matrix(np.array([q.x, q.y, q.z, q.w]))
+    T[:3, 3] = [t.x, t.y, t.z]
+    return T
+
+
+def frame_pose(frame, tree):
+    """(root frame, T_root_frame) up the static transforms {child: (parent, T_parent_child)} from `frame`"""
+    T = np.eye(4)
+    while frame in tree:
+        frame, T_parent = tree[frame]
+        T = T_parent @ T
+    return frame, T
+
+
+def matrix_quat(R):
+    """Quaternion (x, y, z, w) of a rotation matrix"""
+    w = np.sqrt(max(0.0, 1.0 + R[0, 0] + R[1, 1] + R[2, 2])) / 2
+    x = np.copysign(np.sqrt(max(0.0, 1.0 + R[0, 0] - R[1, 1] - R[2, 2])) / 2, R[2, 1] - R[1, 2])
+    y = np.copysign(np.sqrt(max(0.0, 1.0 - R[0, 0] + R[1, 1] - R[2, 2])) / 2, R[0, 2] - R[2, 0])
+    z = np.copysign(np.sqrt(max(0.0, 1.0 - R[0, 0] - R[1, 1] + R[2, 2])) / 2, R[1, 0] - R[0, 1])
+    q = np.array([x, y, z, w])
+    return q / np.linalg.norm(q)
 
 
 def load_tum(path):

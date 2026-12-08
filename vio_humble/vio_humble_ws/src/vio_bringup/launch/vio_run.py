@@ -54,7 +54,8 @@ ARGS = [
                            "(below), or with live the folder " + LIVE_RESULTS + "/live_<date>_<time>_<setup>/"),
     ("config_dir", "", "the folder for the estimator's config, written at the start. Empty: with the results "
                        "(<results_prefix>_*, or in its folder)"),
-    ("gt", "", "ground truth, the IMU's pose on the bag's clock: a TUM file (sim_bag_to_gt's gt_imu.txt) or a pose topic. "
+    ("gt", "", "ground truth, the IMU's pose on the bag's clock: a TUM file (sim_bag_to_gt's gt_imu.txt) or a pose topic "
+               "(an Odometry, e.g. the sim's /ground_truth/odom, is turned into the IMU's pose through /tf_static). "
                "Empty: none. With it the live plot shows the drift and the recorder logs the ATE at the end"),
     ("gt_start", "", "seconds into the bag (as bag_start) where the ground truth starts: the estimator runs from "
                      "bag_start (initialisation, bias convergence on the excitation) but the live plot, _gt.txt and "

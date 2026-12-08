@@ -21,6 +21,7 @@ Params:
   odom_topic   default /supervins_estimator/odometry; OpenVINS: /ov_msckf/poseimu
   label        default SuperVINS: the estimator's name, in the logs and the file name
   gt           "" (default), a TUM file (e.g. sim_bag_to_gt's gt_imu.txt, IMU pose on the camera clock) or a pose topic
+               (an Odometry is given as the IMU's pose through /tf_static: vio_ros.ImuGroundTruth)
   time_offset  default "0"; or a SuperVINS config's path, to take its td
   gt_start_time  the ground truth (a file) from this stamp on [s, the bag's clock]; 0 (default): all of it. The
                estimator runs before it (initialisation, bias convergence), but its file, _gt.txt, the lag and
@@ -108,7 +109,7 @@ def main():
     est = TumWriter(path(label.lower()), offset, start)
     if kind == "topic":
         gt = TumWriter(path("gt"))
-        vio_ros.PoseSubscriber(node, gt_source, gt.write)
+        vio_ros.ImuGroundTruth(node, gt_source, gt.write)
     lags = []  # how far each pose is behind the ROS clock when it arrives (s)
 
     def on_pose(t, pose):

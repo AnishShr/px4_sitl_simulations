@@ -21,7 +21,8 @@ Without a display there is no window, but video still works. q or Esc closes the
 until shutdown).
 
 Params:
-  gt           "" (default), a TUM file or a pose topic (PoseStamped, Odometry, PoseWithCovarianceStamped)
+  gt           "" (default), a TUM file or a pose topic (PoseStamped, Odometry, PoseWithCovarianceStamped; an Odometry
+               is given as the IMU's pose through /tf_static: vio_ros.ImuGroundTruth)
   odom_topic   default /supervins_estimator/odometry; OpenVINS: /ov_msckf/poseimu
   label        the estimator's name, for the window, legend and logs (default SuperVINS)
   image_topic  sensor_msgs/Image, bgr8, rgb8 or mono8 (default /supervins_estimator/image_track; OpenVINS:
@@ -81,10 +82,10 @@ class Track:
     """Poses, rows t x y z qx qy qz qw: a pose topic's as they arrive (t with offset added), or the fixed `rows` (a
     TUM file's)"""
 
-    def __init__(self, node=None, topic=None, offset=0.0, rows=None):
+    def __init__(self, node=None, topic=None, offset=0.0, rows=None, imu_pose=False):
         self.fixed, self.rows, self.offset, self.lock = rows, [], offset, threading.Lock()
-        if rows is None:
-            self.sub = vio_ros.PoseSubscriber(node, topic, self.callback)
+        if rows is None:  # imu_pose: a ground truth, given as the IMU's pose (vio_ros.ImuGroundTruth)
+            self.sub = (vio_ros.ImuGroundTruth if imu_pose else vio_ros.PoseSubscriber)(node, topic, self.callback)
 
     def callback(self, t, pose):
         p, q = pose.position, pose.orientation
@@ -186,7 +187,7 @@ def main():
     if kind == "file":
         gt = Track(rows=vio_ros.gt_from(vio_ros.load_tum(gt_source), gt_start))
     elif kind == "topic":
-        gt = Track(node, gt_source)
+        gt = Track(node, gt_source, imu_pose=True)
     est = Track(node, odom_topic, stamp_offset)
     est2 = Track(node, odom_topic2, stamp_offset2) if odom_topic2 else None
     align2 = None  # the second estimator's (rot, offset, t_start), from its own first pose
