@@ -83,7 +83,7 @@ Then pick one estimator:
 
 | Estimator | Command |
 |---|---|
-| OpenVINS (stereo) | `ros2 launch vio_bringup openvins_realsense.launch.py $L zupt:=true acc_n:=0.00103825 gyr_n:=0.000102721 acc_w:=4.13279e-05 gyr_w:=1.11062e-06` |
+| OpenVINS (stereo) | `ros2 launch vio_bringup openvins_realsense.launch.py $L zupt:=start acc_n:=0.00103825 gyr_n:=0.000102721 acc_w:=4.13279e-05 gyr_w:=1.11062e-06` |
 | SuperVINS (SuperPoint + LightGlue, VINS back end) | `ros2 launch vio_bringup supervins_realsense.launch.py $L` |
 | LET-VINS (LET-NET2 + VINS-Fusion) | `ros2 launch vio_bringup letvins_realsense.launch.py $L with_mono:=false` |
 | Plain VINS-Fusion | the LET-VINS line plus `flow_type:=0` |
@@ -91,7 +91,9 @@ Then pick one estimator:
 
 - **OpenVINS noise:** the white noise is the sim's (`sitl.yaml` `d435i.imu`). The random walks are a D435i's: the
   sim has no bias walk, but OpenVINS needs some.
-- **ZUPT:** `zupt:=true` lets OpenVINS initialise at rest, after about 2 s of stillness on the ground.
+- **ZUPT:** `zupt:=start` lets OpenVINS initialise at rest, after about 2 s of stillness on the ground. Its
+  zero-velocity updates stop at the first motion; `zupt:=always` keeps them whenever the drone is still. The launch
+  stops on any other value, `true` included.
 - **VINS launches:** they keep their default noise. LET-VINS got 0.09 m ATE with it on an orchard bag on 2026-11-26.
 - **Waiting:** each launch waits for the camera topics and `/tf_static` before it starts.
 - **Live window:** each launch opens one, with the tracking image and a top view against the ground truth.

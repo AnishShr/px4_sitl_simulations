@@ -68,7 +68,7 @@ Then pick one estimator:
 
 | Estimator | Command | Live in the sim |
 |---|---|---|
-| OpenVINS (stereo) | `ros2 launch vio_bringup openvins_realsense.launch.py $L zupt:=true acc_n:=0.0056 gyr_n:=0.00048 acc_w:=0.00018 gyr_w:=0.000014` | run 2026-12-07, ATE 1.08 m over 341 m |
+| OpenVINS (stereo) | `ros2 launch vio_bringup openvins_realsense.launch.py $L zupt:=start acc_n:=0.0056 gyr_n:=0.00048 acc_w:=0.00018 gyr_w:=0.000014` | run 2026-12-07, ATE 1.08 m over 341 m |
 | SuperVINS (SuperPoint + LightGlue, VINS back end) | `ros2 launch vio_bringup supervins_realsense.launch.py $L acc_n:=0.10 gyr_n:=0.0088 acc_w:=0.0033 gyr_w:=0.00026` | not yet (bags only) |
 | LET-VINS (LET-NET2 + VINS-Fusion) | `ros2 launch vio_bringup letvins_realsense.launch.py $L with_mono:=false acc_n:=0.10 gyr_n:=0.0088 acc_w:=0.0033 gyr_w:=0.00026` | not yet (bags only) |
 | Plain VINS-Fusion | the LET-VINS line plus `flow_type:=0` | not yet |

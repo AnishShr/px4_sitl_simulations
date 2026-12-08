@@ -492,7 +492,7 @@ then one estimator, still inside the container:
 
 | Estimator | Command (inside the container) |
 |---|---|
-| OpenVINS (stereo) | `ros2 launch vio_bringup openvins_realsense.launch.py $L zupt:=true acc_n:=0.00103825 gyr_n:=0.000102721 acc_w:=4.13279e-05 gyr_w:=1.11062e-06` |
+| OpenVINS (stereo) | `ros2 launch vio_bringup openvins_realsense.launch.py $L zupt:=start acc_n:=0.00103825 gyr_n:=0.000102721 acc_w:=4.13279e-05 gyr_w:=1.11062e-06` |
 | SuperVINS (SuperPoint + LightGlue) | `ros2 launch vio_bringup supervins_realsense.launch.py $L` |
 | LET-VINS (LET-NET2 + VINS-Fusion) | `ros2 launch vio_bringup letvins_realsense.launch.py $L with_mono:=false` |
 | Plain VINS-Fusion | the LET-VINS line plus `flow_type:=0` |
@@ -584,7 +584,7 @@ then one estimator, with AirSim's IMU noise:
 
 | Estimator | Command (inside the container) |
 |---|---|
-| OpenVINS (stereo) | `ros2 launch vio_bringup openvins_realsense.launch.py $L zupt:=true acc_n:=0.0056 gyr_n:=0.00048 acc_w:=0.00018 gyr_w:=0.000014` |
+| OpenVINS (stereo) | `ros2 launch vio_bringup openvins_realsense.launch.py $L zupt:=start acc_n:=0.0056 gyr_n:=0.00048 acc_w:=0.00018 gyr_w:=0.000014` |
 | SuperVINS | `ros2 launch vio_bringup supervins_realsense.launch.py $L acc_n:=0.10 gyr_n:=0.0088 acc_w:=0.0033 gyr_w:=0.00026` |
 | LET-VINS | `ros2 launch vio_bringup letvins_realsense.launch.py $L with_mono:=false acc_n:=0.10 gyr_n:=0.0088 acc_w:=0.0033 gyr_w:=0.00026` |
 
