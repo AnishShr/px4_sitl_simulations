@@ -940,6 +940,10 @@ on this laptop, so this is new. Not run yet.
   The cameras part again ignored SIGINT/SIGTERM (blocked in an AirSim call as the sim stopped) and was killed:
   Stopper now hard-exits 2 s after the first signal.
 
-- **User runbooks:** `GAZEBO_SIM.md` (2026-12-08: orchard, live VIO, plot config vio_bringup
-  `compare_plot_gazebo_live.yaml`, bag evaluation, other tools, worlds) and `CARLA_VIO.md` (2026-12-07): the 4 terminals, VIO choices (OpenVINS / SuperVINS / LET-VINS / mixes), keys,
-  ending a run, and the post-run plot with vio_bringup `compare_plot_carla_live.yaml`. Keep it in step with changes here.
+- **User runbooks:** `GAZEBO_SIM.md` (2026-12-08: orchard, live VIO, bag evaluation, other tools, worlds) and
+  `CARLA_VIO.md` (2026-12-07): the 4 terminals, VIO choices (OpenVINS / SuperVINS / LET-VINS / mixes), keys, ending a
+  run, and the post-run plot. Keep it in step with changes here.
+- **Post-run plot (2026-12-08, user: one plotter for both sims, the files from the run's folder):**
+  `plot_compare.py --run-dir <live run folder> [...]` takes gt.txt and every estimator file from the folder(s);
+  settings in vio_bringup `config/compare_plot_live.yaml`. The per-sim `compare_plot_{gazebo,carla}_live.yaml`
+  (file names typed per run) were removed.
