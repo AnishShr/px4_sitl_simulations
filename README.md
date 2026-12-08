@@ -299,7 +299,23 @@ echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.
     | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
 sudo apt-get update
 sudo apt-get install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
-sudo usermod -aG docker "$(id -un)"      # docker without sudo; log out and back in afterwards
+```
+
+**Docker without sudo.** Every `docker` command in this README runs as your user, so add your user to the `docker`
+group ([Docker's post-install guide](https://docs.docker.com/engine/install/linux-postinstall/)). Membership in the
+group is as good as root on this machine:
+
+```bash
+sudo groupadd -f docker                 # docker-ce normally makes the group; -f: no error if it exists
+sudo usermod -aG docker "$(id -un)"
+```
+
+The change applies only to new logins: log out and back in (or reboot). `newgrp docker` applies it to the current
+shell only. Then check, without sudo:
+
+```bash
+groups | grep -w docker                 # docker is in the list
+docker run --rm hello-world             # prints "Hello from Docker!"
 ```
 
 The NVIDIA Container Toolkit gives containers the GPU. The host needs the NVIDIA driver (`nvidia-smi` works)
@@ -665,6 +681,7 @@ tools do that themselves.
 | Offboard missing from QGC's mode menu | QGC 5.1 hides it; see step 5.3. |
 | Teleop slow or jerky, drone keeps stopping | Two `/cmd_vel` publishers, e.g. two twist_keys. Check: `ros2 topic info -v /cmd_vel`. |
 | Keys do nothing | The keyboard terminal isn't focused, or a key went to the simulator's window. |
+| `docker`: `permission denied while trying to connect to the Docker daemon socket` | Your user isn't in the `docker` group yet, or this login started before you added it: see "Docker without sudo" in step 8.1, then log out and back in. |
 | A VIO container sees no topics | It isn't on domain 0, or T1 lacks `FASTDDS_BUILTIN_TRANSPORTS=UDPv4` (no shared memory between root and your user). |
 | "Arming denied: high throttle" in an AirSim world | PX4 is in Manual. The launch switches to Hold 3 s after start-up; if that failed, pick Hold in QGC before arming. |
 
