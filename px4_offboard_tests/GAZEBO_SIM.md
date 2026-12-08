@@ -157,48 +157,58 @@ Keep this terminal focused while flying. Keys are on the numpad (NumLock on or o
 
 ## Post-run plot: ground truth vs VIO
 
-Each VIO launch writes to `~/px4_sitl_ws/src/px4_sitl_simulations/vio_humble/data/live/results/` (`/root/data/live/results` in the container):
+Each VIO launch writes its files into a folder of its own, `live_<stamp>_<setup>/`, in
+`~/px4_sitl_ws/src/px4_sitl_simulations/vio_humble/data/live/results/` (`/root/data/live/results` in the container). `<stamp>` is `YYYYMMDD_HHMMSS`, the start
+time of that VIO launch, and `<setup>` the estimator's setup (e.g. `ov_stereo_klt`). In the folder:
 
 | File | Contents |
 |---|---|
-| `live_<stamp>_<setup>_<estimator>.txt` | the estimate, TUM format, IMU pose |
-| `live_<stamp>_<setup>_gt.txt` | the ground truth recorded with it (`/ground_truth/odom`), TUM |
-| `live_<stamp>_<setup>_<estimator>_summary.txt` | the ATE logged at Ctrl+C |
-| `live_<stamp>_<setup>_view.mp4` | the live window as a video |
+| `<estimator>.txt` | the estimate, TUM format, IMU pose |
+| `gt.txt` | the ground truth recorded with it (`/ground_truth/odom`), TUM |
+| `<estimator>_summary.txt` | the ATE logged at Ctrl+C |
+| `view.mp4` | the live window as a video |
+| `timing.txt` | the estimator's per-frame timing |
+| `ov/` (OpenVINS), `vins.yaml`, `vins_cam*.yaml`, `vins_out/` (SuperVINS, LET-VINS) | the estimator's config, written at the start |
 
-Here `<stamp>` is `YYYYMMDD_HHMMSS`, the start time of that VIO launch. Trajectory file names per estimator:
+Trajectory files per estimator:
 
 | Estimator | Trajectory file |
 |---|---|
-| OpenVINS | `live_<stamp>_ov_stereo_klt_openvins.txt` |
-| SuperVINS | `live_<stamp>_stereo_supervins.txt` |
-| LET-VINS | `live_<stamp>_letvins_stereo_letvins.txt` |
-| VINS-Fusion (`flow_type:=0`) | `live_<stamp>_vinsklt_stereo_vinsfusion.txt` |
+| OpenVINS | `live_<stamp>_ov_stereo_klt/openvins.txt` |
+| SuperVINS | `live_<stamp>_stereo/supervins.txt` |
+| LET-VINS | `live_<stamp>_letvins_stereo/letvins.txt` |
+| VINS-Fusion (`flow_type:=0`) | `live_<stamp>_vinsklt_stereo/vinsfusion.txt` |
+
+Runs from before this layout (2026-12-08) have the same files side by side in `live/results/`, each name prefixed
+with `live_<stamp>_<setup>_` (e.g. `live_<stamp>_ov_stereo_klt_openvins.txt`).
 
 ### 1. Find the run
 
 ```bash
-ls -t ~/px4_sitl_ws/src/px4_sitl_simulations/vio_humble/data/live/results | head
-cat ~/px4_sitl_ws/src/px4_sitl_simulations/vio_humble/data/live/results/live_<stamp>_*_summary.txt     # the numbers only
+R=~/px4_sitl_ws/src/px4_sitl_simulations/vio_humble/data/live/results
+ls -t $R | head                          # the newest runs first
+ls $R/live_<stamp>_*/                    # a run's files
+cat $R/live_<stamp>_*/*_summary.txt      # the numbers only
 ```
 
 ### 2. Point the plot config at it
 
 Edit `~/px4_sitl_ws/src/px4_sitl_simulations/vio_humble/vio_humble_ws/src/vio_bringup/config/compare_plot_gazebo_live.yaml`: replace each
-`YYYYMMDD_HHMMSS` with that run's stamp, and set the title.
+`YYYYMMDD_HHMMSS` with that run's stamp, and set the title. The paths are relative to `folder`, the results folder
+above.
 
 ```yaml
-ground_truth: live_<stamp>_ov_stereo_klt_gt.txt
+ground_truth: live_<stamp>_ov_stereo_klt/gt.txt
 output: ~/px4_sitl_ws/src/px4_sitl_simulations/vio_humble/data/sim/live_plots/live_<stamp>.png
 title: "Gazebo orchard live, <date time>"
 runs:
-  - {label: "OpenVINS",  trajectory: live_<stamp>_ov_stereo_klt_openvins.txt,  color: "#E377C2"}  # pink
-  - {label: "SuperVINS", trajectory: live_<stamp2>_stereo_supervins.txt,       color: "#8C564B"}  # brown
-  - {label: "LET-VINS",  trajectory: live_<stamp3>_letvins_stereo_letvins.txt, color: "#D62728"}  # red
+  - {label: "OpenVINS",  trajectory: live_<stamp>_ov_stereo_klt/openvins.txt,  color: "#E377C2"}  # pink
+  - {label: "SuperVINS", trajectory: live_<stamp2>_stereo/supervins.txt,       color: "#8C564B"}  # brown
+  - {label: "LET-VINS",  trajectory: live_<stamp3>_letvins_stereo/letvins.txt, color: "#D62728"}  # red
 ```
 
 - **Runs:** keep one `runs:` line per estimator you ran; delete the others.
-- **Ground truth with several estimators on one flight:** each wrote its own `_gt.txt` of the same ground truth. Use
+- **Ground truth with several estimators on one flight:** each wrote its own `gt.txt` of the same ground truth. Use
   the one from the estimator started first and stopped last, since it covers the whole flight.
 - **Unchanged settings:**
   - `align: se3` fits each run to the ground truth (Umeyama).

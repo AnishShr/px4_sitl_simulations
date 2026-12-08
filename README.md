@@ -610,15 +610,18 @@ The window keys F, B, / and \ switch the camera view; Tab frees the mouse.
 
 ### VIO results and plots
 
-Each live VIO launch writes to `vio_humble/data/live/results/` (`/root/data/live/results` inside the container),
-named by its start time `<stamp>` (`YYYYMMDD_HHMMSS`):
+Each live VIO launch writes its files into a folder of its own, `live_<stamp>_<setup>/`, in
+`vio_humble/data/live/results/` (`/root/data/live/results` inside the container). `<stamp>` is the launch's start time
+(`YYYYMMDD_HHMMSS`), `<setup>` the estimator's setup (e.g. `ov_stereo_klt`). In the folder:
 
 | File | Contents |
 |---|---|
-| `live_<stamp>_<setup>_<estimator>.txt` | the estimate (IMU pose, TUM) |
-| `live_<stamp>_<setup>_gt.txt` | the ground truth recorded with it, TUM |
-| `live_<stamp>_<setup>_<estimator>_summary.txt` | the ATE logged at Ctrl+C |
-| `live_<stamp>_<setup>_view.mp4` | the live window as a video |
+| `<estimator>.txt` | the estimate (IMU pose, TUM), e.g. `openvins.txt` |
+| `gt.txt` | the ground truth recorded with it, TUM |
+| `<estimator>_summary.txt` | the ATE logged at Ctrl+C |
+| `view.mp4` | the live window as a video |
+| `timing.txt` | the estimator's per-frame timing |
+| `ov/` or `vins*.yaml`, `vins_out/` | the estimator's config, written at the start |
 
 To plot the estimate against the ground truth, set the run's file names in
 `vio_humble/vio_humble_ws/src/vio_bringup/config/compare_plot_gazebo_live.yaml` (or `compare_plot_carla_live.yaml`),

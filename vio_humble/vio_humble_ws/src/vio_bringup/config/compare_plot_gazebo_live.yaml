@@ -1,5 +1,5 @@
 # plot_compare.py: a live VIO run on the Gazebo orchard's D435i (px4_offboard_tests sitl.launch.py, x500_d435i,
-# rate_teleop) against the sim's ground truth (/ground_truth/odom, recorded by the live launch as _gt.txt).
+# rate_teleop) against the sim's ground truth (/ground_truth/odom, recorded by the live launch as gt.txt).
 # That ground truth is Gazebo's model frame, not the IMU (IMU ~0.11 m ahead, ~0.27 m up): turns add ~0.1-0.2 m to
 # the ATE. Exact numbers: the recorded-bag path (px4_offboard_tests GAZEBO_SIM.md).
 # Host paths: run it on the host (the results folder is root's, so the figure goes to data/sim):
@@ -7,9 +7,11 @@
 #       --config ~/px4_sitl_ws/src/px4_sitl_simulations/vio_humble/vio_humble_ws/src/vio_bringup/config/compare_plot_gazebo_live.yaml [--dry-run]
 # For a run: replace YYYYMMDD_HHMMSS below with its live_<date>_<time> stamps (each VIO launch has its own), and
 # keep one runs line per estimator flown. The names below are placeholders: no orchard run exists yet.
+# Each live launch writes into its own folder live_<date>_<time>_<setup>/ under folder: the paths below are
+# relative to folder.
 
 folder: ~/px4_sitl_ws/src/px4_sitl_simulations/vio_humble/data/live/results
-ground_truth: live_YYYYMMDD_HHMMSS_ov_stereo_klt_gt.txt   # the estimator started first, stopped last
+ground_truth: live_YYYYMMDD_HHMMSS_ov_stereo_klt/gt.txt   # the estimator started first, stopped last
 output: ~/px4_sitl_ws/src/px4_sitl_simulations/vio_humble/data/sim/live_plots/live_YYYYMMDD_HHMMSS.png
 title: "Gazebo orchard live, YYYY-MM-DD HH:MM"   # short: one panel is narrow
 align: se3          # anchor: every run starts on the ground truth's first pose, no fit; se3, sim3: fitted; anchor_yaw: position + yaw only
@@ -20,6 +22,6 @@ dpi: 150
 show: true          # also open the figure in a window after saving
 
 runs:
-  - {label: "OpenVINS",  trajectory: live_YYYYMMDD_HHMMSS_ov_stereo_klt_openvins.txt,  color: "#E377C2"}  # pink
-  - {label: "SuperVINS", trajectory: live_YYYYMMDD_HHMMSS_stereo_supervins.txt,        color: "#8C564B"}  # brown
-  - {label: "LET-VINS",  trajectory: live_YYYYMMDD_HHMMSS_letvins_stereo_letvins.txt,  color: "#D62728"}  # red
+  - {label: "OpenVINS",  trajectory: live_YYYYMMDD_HHMMSS_ov_stereo_klt/openvins.txt,  color: "#E377C2"}  # pink
+  - {label: "SuperVINS", trajectory: live_YYYYMMDD_HHMMSS_stereo/supervins.txt,        color: "#8C564B"}  # brown
+  - {label: "LET-VINS",  trajectory: live_YYYYMMDD_HHMMSS_letvins_stereo/letvins.txt,  color: "#D62728"}  # red

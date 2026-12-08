@@ -18,11 +18,13 @@ _vins_cam0.yaml, _vins_cam1.yaml) from them, config/supervins_realsense_settings
 node starts, and logs what it took (live: it waits for the topics first).
 Mono + IMU initialises from motion. Stereo + IMU takes gravity from the accelerometer at the first frame, so start
 with the camera still (bag_start).
-Writes <results_prefix>_supervins.txt (TUM, IMU pose), _gt.txt (with gt), _timing.txt and _view.mp4. With gt the
-recorder logs the ATE when the run ends. (config_dir: the config goes there instead.)
+Writes <results_prefix>_supervins.txt (TUM, IMU pose), _gt.txt (with gt), _timing.txt and _view.mp4 (a results_prefix
+ending in /: the folder they go in, as supervins.txt, gt.txt ... vins.yaml). With gt the recorder logs the ATE when
+the run ends. (config_dir: the config goes there instead.)
 Live (live:=true) the simulation publishes the camera and IMU on this container's DDS domain under the names
 live_config (default config/live_sim.yaml) gives; the cameras come from their camera_info and /tf_static, the setup
-(stereo, infra1 or color) from live_config's cameras, nothing is played, and the results go to /root/data/live/results/live_<date>_<time>_<setup>_*.
+(stereo, infra1 or color) from live_config's cameras, nothing is played, and the results go to the run's own folder
+/root/data/live/results/live_<date>_<time>_<setup>/, named without the prefix (supervins.txt, gt.txt, view.mp4 ...).
 With bag:=... play:=false the bag gives only the cameras.
 """
 import os
@@ -82,11 +84,11 @@ def setup(context):
     prefix = vio_run.results_prefix(a, ("letimg_" if let_images else "") + camera)
     sets = {"max_keypoints": a["max_features"], "min_dist": a["min_dist"], "matche_score_threshold": a["match_threshold"],
             "matcher_weight_path": a["lightglue_model"],
-            "timing_path": prefix + "_timing.txt" if vio_run.flag(a["timing"]) else "",
+            "timing_path": vio_run.result(prefix, "timing.txt") if vio_run.flag(a["timing"]) else "",
             "stereo_klt": int(a["stereo_matcher"] == "klt"), "stereo_klt_max_dy": a["stereo_klt_max_dy"]}
     sets.update({k: a[k] for k in ("multiple_thread", "max_solver_time", "max_num_iterations", "keyframe_parallax",
                                    "estimate_extrinsic", "estimate_td", "td", "acc_n", "gyr_n", "acc_w", "gyr_w")})
-    config = os.path.abspath(vio_run.config_prefix(a, prefix) + "_vins.yaml")
+    config = os.path.abspath(vio_run.result(vio_run.config_prefix(a, prefix), "vins.yaml"))
 
     def start(context):
         """SuperVINS and the nodes around it, once realsense_to_vins.py has written its config"""

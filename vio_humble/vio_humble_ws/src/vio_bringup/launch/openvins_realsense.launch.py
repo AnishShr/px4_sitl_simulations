@@ -27,11 +27,13 @@ kalibr_imu_chain.yaml (e.g. a simulator's IMU); the VINS launches' args of the s
 different convention.
 Writes <results_prefix>_openvins.txt (TUM, IMU pose from /ov_msckf/poseimu, IMU clock), _gt.txt (with gt),
 _let_timing.txt (images let: let_image_node's per-image times),
-_timing.txt (OpenVINS's per-frame timing), _view.mp4 and the config folder _ov/. With gt the recorder logs the ATE
-when the run ends. (config_dir: the config folder goes there instead.)
+_timing.txt (OpenVINS's per-frame timing), _view.mp4 and the config folder _ov/ (a results_prefix ending in /: the
+folder they go in, as openvins.txt, gt.txt ... ov/). With gt the recorder logs the ATE when the run ends. (config_dir:
+the config folder goes there instead.)
 Live (live:=true) the simulation publishes the camera and IMU on this container's DDS domain under the names
 live_config (default config/live_sim.yaml) gives; the cameras come from their camera_info and /tf_static, the setup
-(stereo, infra1 or color) from live_config's cameras, nothing is played, and the results go to /root/data/live/results/live_<date>_<time>_<setup>_*.
+(stereo, infra1 or color) from live_config's cameras, nothing is played, and the results go to the run's own folder
+/root/data/live/results/live_<date>_<time>_<setup>/, named without the prefix (openvins.txt, gt.txt, view.mp4, ov/ ...).
 With bag:=... play:=false the bag gives only the cameras.
 """
 import os
@@ -105,7 +107,7 @@ def setup(context):
     sets = {"max_cameras": 2 if stereo else 1, "use_stereo": true(stereo), "use_klt": true(a["tracker"] in ("klt", "let")),
             "num_pts": a["num_pts"], "verbosity": a["verbosity"],
             "record_timing_information": true(vio_run.flag(a["timing"])),
-            "record_timing_filepath": prefix + "_timing.txt",
+            "record_timing_filepath": vio_run.result(prefix, "timing.txt"),
             "calib_cam_extrinsics": true(vio_run.flag(a["estimate_extrinsic"])),
             "calib_cam_timeoffset": true(vio_run.flag(a["estimate_td"])),
             "calib_cam_intrinsics": true(vio_run.flag(a["estimate_intrinsics"]))}
@@ -122,7 +124,7 @@ def setup(context):
                 if a[arg] != ""}
     if let_images:
         sets["histogram_method"] = "NONE"  # the maps as LET-NET2 makes them, not equalised
-    folder = os.path.abspath(vio_run.config_prefix(a, prefix) + "_ov")
+    folder = os.path.abspath(vio_run.result(vio_run.config_prefix(a, prefix), "ov"))
     config = os.path.join(folder, "estimator_config.yaml")  # openvins_config.py's CONFIG in the folder
 
     def start(context):

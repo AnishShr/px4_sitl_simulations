@@ -49,10 +49,11 @@ ARGS = [
     ("bag_duration", "", "seconds of the bag to play. Empty: to the end"),
     ("play", "true", "false: the bag isn't played and only gives the cameras; the topics come from elsewhere. "
                      "Ignored with live"),
-    ("results_prefix", "", "results are <results_prefix>_*. Empty: results/ next to the bag (below), or with live "
-                           + LIVE_RESULTS + "/live_<date>_<time>_<setup>"),
-    ("config_dir", "", "the folder for the estimator's config, written at the start. Empty: next to the results "
-                       "(<results_prefix>_*)"),
+    ("results_prefix", "", "results are <results_prefix>_*, or with a prefix ending in / the files in that folder "
+                           "(<results_prefix>openvins.txt, gt.txt, view.mp4 ...). Empty: results/ next to the bag "
+                           "(below), or with live the folder " + LIVE_RESULTS + "/live_<date>_<time>_<setup>/"),
+    ("config_dir", "", "the folder for the estimator's config, written at the start. Empty: with the results "
+                       "(<results_prefix>_*, or in its folder)"),
     ("gt", "", "ground truth, the IMU's pose on the bag's clock: a TUM file (sim_bag_to_gt's gt_imu.txt) or a pose topic. "
                "Empty: none. With it the live plot shows the drift and the recorder logs the ATE at the end"),
     ("gt_start", "", "seconds into the bag (as bag_start) where the ground truth starts: the estimator runs from "
@@ -63,7 +64,8 @@ ARGS = [
     ("record", "true", "the pose recorder (<results_prefix>_<estimator>.txt, _gt.txt). false: none"),
     ("live_plot", "true", "OpenCV window: tracking image + top view"),
     ("view", "top", "top, or 3d"),
-    ("video", VIDEO_DEFAULT, "the live window as a video. Empty: none"),
+    ("video", VIDEO_DEFAULT, "the live window as a video (default: <results_prefix>_view.mp4, or view.mp4 in a "
+                             "results folder). Empty: none"),
 ]
 
 
@@ -155,19 +157,29 @@ def live_setup(path):
 
 
 def results_prefix(a, name):
-    """a["results_prefix"]; else <the bag's parent>/results/<bag name>_<name>, or live
-    LIVE_RESULTS/live_<date>_<time>_<name>"""
+    """a["results_prefix"]; else <the bag's parent>/results/<bag name>_<name>, or live the folder
+    LIVE_RESULTS/live_<date>_<time>_<name>/ (one per run, all its files in it). See result()"""
     if a["results_prefix"]:
         return a["results_prefix"]
     if flag(a["live"]):
-        return os.path.join(LIVE_RESULTS, time.strftime("live_%Y%m%d_%H%M%S_") + name)
+        return os.path.join(LIVE_RESULTS, time.strftime("live_%Y%m%d_%H%M%S_") + name) + "/"
     bag = a["bag"].rstrip("/")
     return os.path.join(os.path.dirname(bag), "results", os.path.basename(bag) + "_" + name)
 
 
+def result(prefix, name):
+    """A run's file or folder `name` (e.g. timing.txt): <prefix>_<name>, or in the folder `prefix` (ending in /)
+    <prefix><name>"""
+    return prefix + name if prefix.endswith("/") else prefix + "_" + name
+
+
 def config_prefix(a, prefix):
-    """Where the estimator's config goes: <prefix>_..., or with config_dir <config_dir>/<prefix's name>_..."""
-    return os.path.join(a["config_dir"], os.path.basename(prefix)) if a["config_dir"] else prefix
+    """Where the estimator's config goes: `prefix` (see result()), or with config_dir <config_dir>/<prefix's name>
+    (a folder prefix: the folder <config_dir>/<its name>/)"""
+    if not a["config_dir"]:
+        return prefix
+    folder = prefix.endswith("/")
+    return os.path.join(a["config_dir"], os.path.basename(prefix.rstrip("/"))) + ("/" if folder else "")
 
 
 def check(a):
@@ -255,7 +267,7 @@ def let_images(a, topics, width, height, prefix, camera, drawn_on="", show=None)
                 parameters=[{"use_sim_time": play, "model": os.path.abspath(a["let_model"]), "device": a["let_device"],
                              "threads": int(a["let_threads"]), "input_topics": cam_topics, "output_prefix": LET_PREFIX,
                              "output": a["let_output"], "warmup_width": int(width), "warmup_height": int(height),
-                             "timing_path": prefix + "_let_timing.txt" if flag(a["timing"]) else ""}],
+                             "timing_path": result(prefix, "let_timing.txt") if flag(a["timing"]) else ""}],
                 output="screen", emulate_tty=True, on_exit=Shutdown(reason="let_image_node has ended"))
     cams = ["left_cam", "right_cam"] if camera == "stereo" else [{"infra1": "left_cam", "color": "color_cam"}[camera]]
     drawn = drawn_on or "_let_net_" + ("gray" if a["let_output"] == "bgr" else a["let_output"])
@@ -268,8 +280,9 @@ def let_images(a, topics, width, height, prefix, camera, drawn_on="", show=None)
 
 def around(a, label, prefix, rate, pose_topic, image_topic, time_offset, bag_topics, feature_topic="",
            image_labels="", feature_labels="", second=None, wait_also=None):
-    """The nodes around an estimator: the pose recorder (<prefix>_<label>.txt, _gt.txt, the ATE at the end), the
-    live plot (its video <prefix>_view.mp4 by default; feature_topic: a second image under the tracking image;
+    """The nodes around an estimator: the pose recorder (<prefix>_<label>.txt, _gt.txt, the ATE at the end; a folder
+    prefix: <label>.txt, gt.txt in it), the live plot (its video <prefix>_view.mp4, or view.mp4 in it, by default;
+    feature_topic: a second image under the tracking image;
     image_labels, feature_labels: comma-separated camera names written on them) and, with play, the bag player. The
     player starts once the estimator has subscribed to `bag_topics` (the bag's topics it uses; only those are played)
     and the recorder and the live plot to `pose_topic`; when the bag has been played and the estimators have worked
@@ -280,10 +293,11 @@ def around(a, label, prefix, rate, pose_topic, image_topic, time_offset, bag_top
     let_image_node's output, while let_image_node is on the bag's images)."""
     play, name = flag(a["play"]), label.lower()
     record, plot = flag(a["record"]), flag(a["live_plot"])
-    video = (prefix + "_view.mp4" if a["video"] == VIDEO_DEFAULT else a["video"]) if plot else ""
+    video = (result(prefix, "view.mp4") if a["video"] == VIDEO_DEFAULT else a["video"]) if plot else ""
     prefixes = [prefix] + ([second["prefix"]] if second else [])
     for path in (prefixes if record else []) + ([video] if video else []):
-        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)  # with config_dir no one else makes them
+        # with config_dir no one else makes them. A folder prefix (ending in /) is itself the folder
+        os.makedirs(path if path.endswith("/") else os.path.dirname(os.path.abspath(path)), exist_ok=True)
     listeners, nodes = {}, []  # {pose topic: its recorder + live plot}
     gt_start = 0.0  # the ground truth's start on the bag's clock (gt_start: seconds into the bag)
     if a["gt_start"] and a["bag"]:

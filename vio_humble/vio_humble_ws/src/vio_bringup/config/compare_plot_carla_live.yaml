@@ -3,7 +3,9 @@
 # _gt.txt). Host paths: run it on the host (the results folder is root's, so the figure goes to data/carlaAir):
 #   python3 ~/px4_sitl_ws/src/px4_sitl_simulations/vio_humble/vio_humble_ws/src/vio_bringup/scripts/plot_compare.py \
 #       --config ~/px4_sitl_ws/src/px4_sitl_simulations/vio_humble/vio_humble_ws/src/vio_bringup/config/compare_plot_carla_live.yaml [--dry-run]
-# Another run: change the three file names below (and the title) to its live_<date>_<time>_ov_stereo_klt prefix.
+# This run (2026-12-07) is from before the per-run folders: its files are side by side in folder. A newer run has
+# its own folder live_<date>_<time>_ov_stereo_klt/: ground_truth <that folder>/gt.txt, trajectory
+# <that folder>/openvins.txt (change the output and the title too).
 
 folder: ~/px4_sitl_ws/src/px4_sitl_simulations/vio_humble/data/live/results
 ground_truth: live_20261207_142051_ov_stereo_klt_gt.txt

@@ -30,12 +30,15 @@ config/letvins_realsense_settings.yaml and the args below, before any node start
 Mono + IMU initialises from motion. Stereo + IMU takes gravity from the accelerometer at the first frame, so start
 with the camera still (bag_start).
 With stereo and with_mono (default) two estimators run: let_vins_estimator (stereo) and let_vins_mono (infra1 + IMU),
-labels LetVINS_stereo and LetVINS_mono, results results/<bag>_letvins_stereo_* and results/<bag>_letvins_mono_*, each
+labels LetVINS_stereo and LetVINS_mono, results results/<bag>_letvins_stereo_* and results/<bag>_letvins_mono_* (live:
+the folders live_<date>_<time>_letvins_stereo/ and _letvins_mono/), each
 with its ATE; each logs its own [timing] line (LET-NET2 inference per frame and per image).
 Writes <results_prefix>_letvins.txt (TUM, IMU pose; _vinsfusion.txt with flow_type 0; with_mono: _letvins_stereo.txt), _gt.txt (with gt),
 _timing.txt (per frame: network and front-end time, features), _view.mp4 (tracking image, LET-NET2's output under
 it with show_cnn, and the track). With gt the recorder logs the ATE when the
-run ends. Results prefix default: results/<bag>_letvins_<setup> (flow_type 0: _vinsklt_<setup>) next to the bag.
+run ends. Results prefix default: results/<bag>_letvins_<setup> (flow_type 0: _vinsklt_<setup>) next to the bag;
+live, the run's own folder /root/data/live/results/live_<date>_<time>_letvins_<setup>/ with the files named without the
+prefix (letvins.txt, gt.txt, view.mp4 ...), as with any results_prefix ending in /.
 """
 import os
 import re
@@ -143,12 +146,16 @@ def setup(context):
         name += "_%s-%s" % ("sp" if a["detector"] == "superpoint" else "gftt", "let" if detect_on == "let" else "img")
     prefix = vio_run.results_prefix(a, name + "_" + camera)
     # the mono run's results: <results_prefix>_mono, or by default results/<bag>_letvins_mono next to _letvins_stereo
-    prefix_mono = (a["results_prefix"] + "_mono" if a["results_prefix"] else prefix[:-len("_stereo")] + "_mono") \
-        if with_mono else ""
+    # (a folder prefix, ending in /: the folder <results_prefix without />_mono/, or live_<stamp>_letvins_mono/)
+    prefix_mono = ""
+    if with_mono:
+        base = prefix.rstrip("/")
+        prefix_mono = (base if a["results_prefix"] else base[:-len("_stereo")]) + "_mono" \
+            + ("/" if prefix.endswith("/") else "")
 
     def sets_for(run_prefix):
         sets = {"flow_type": a["flow_type"], "max_cnt": a["max_cnt"], "min_dist": a["min_dist"],
-                "timing_path": run_prefix + "_timing.txt" if vio_run.flag(a["timing"]) else ""}
+                "timing_path": vio_run.result(run_prefix, "timing.txt") if vio_run.flag(a["timing"]) else ""}
         if needs_let or a["detector"] == "superpoint":  # SuperPoint runs on let_device too
             sets.update({"let_model": a["let_model"], "let_device": a["let_device"], "let_threads": a["let_threads"]})
         sets.update({"detector": a["detector"], "detect_on": detect_on, "draw_on": draw_on})
@@ -159,8 +166,9 @@ def setup(context):
                                        "estimate_extrinsic", "estimate_td", "td", "acc_n", "gyr_n", "acc_w", "gyr_w")})
         return sets
 
-    config = os.path.abspath(vio_run.config_prefix(a, prefix) + "_vins.yaml")
-    config_mono = os.path.abspath(vio_run.config_prefix(a, prefix_mono) + "_vins.yaml") if with_mono else ""
+    config = os.path.abspath(vio_run.result(vio_run.config_prefix(a, prefix), "vins.yaml"))
+    config_mono = os.path.abspath(vio_run.result(vio_run.config_prefix(a, prefix_mono), "vins.yaml")) \
+        if with_mono else ""
     e = vio_run.ESTIMATORS["letvins"]
     label = e["label"] if let else "VINSFusion"
     # two runs: LetVINS_stereo and LetVINS_mono (the recorders' files, the plot's legend, the logs)
